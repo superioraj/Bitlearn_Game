@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비트런 게임</title>
+<meta name="description" content="마이크로비트 캠 보행 로봇 비트런이 작은 행성에서 외계 벌레 떼를 LED 레이저로 막는 3인칭 슈팅 게임입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{ /* 도면 시트: 메뉴 → Single(게임 화면 하나) / Simulation(왼쪽 3D, 오른쪽 조작 레일, 아래 사양 표) / Setting. 강조는 로봇의 청록과 마이크로비트 LED 빨강 두 가지뿐 */
+  --paper:#eef1ec;--panel:#f9faf7;--ink:#152627;--muted:#56696b;--line:#c3cdc7;--teal:#00807a;--teal-soft:#d3e9e4;--led:#e02437;--pcb:#1c2424;
+  --sans:'IBM Plex Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;--mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#0e1717;--panel:#152121;--ink:#e2ece8;--muted:#8fa5a2;--line:#2b3c3b;--teal:#35c5b9;--teal-soft:#153634;--led:#ff4d5c;--pcb:#090e0e;color-scheme:dark}}
+:root[data-theme="dark"]{--paper:#0e1717;--panel:#152121;--ink:#e2ece8;--muted:#8fa5a2;--line:#2b3c3b;--teal:#35c5b9;--teal-soft:#153634;--led:#ff4d5c;--pcb:#090e0e;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:400 15px/1.65 var(--sans);-webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:break-word}
+[hidden]{display:none!important}
+h1,h2,h3{margin:0;font-weight:600;text-wrap:balance}
+p{margin:0}
+.wrap{max-width:1280px;margin:0 auto;padding:0 20px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.btn{border:1px solid var(--line);background:var(--paper);padding:6px 10px;font-size:13px;line-height:1.3;cursor:pointer;border-radius:3px;min-height:32px}
+.btn:hover{border-color:var(--teal)}
+.btn[aria-pressed="true"]{background:var(--teal);border-color:var(--teal);color:var(--panel)}
+.btn.warn{border-color:color-mix(in srgb,var(--led) 55%,var(--line))}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.hint{font-size:12px;color:var(--muted);line-height:1.5}
+.chip-pcb{background:var(--pcb);border-radius:6px;padding:9px 12px;display:inline-flex}
+.wordmark{height:30px;width:auto;display:block}
+.led-off{fill:#2b1114}.led-on{fill:#ff3038}
+.bar{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.bar .chip-pcb{padding:6px 8px}.bar .wordmark{height:16px}
+.bar-title{font:500 13px/1.2 var(--mono);letter-spacing:.06em;color:var(--muted)}
+.loadmsg{position:absolute;inset:0;display:grid;place-items:center;font:400 13px/1.5 var(--mono);color:var(--muted);text-align:center;padding:24px;pointer-events:none}
+canvas#gl{display:block;width:100%;height:100%}
+</style>
+<header class="bar" id="bar" hidden>
+  <button class="btn" data-go="menu" data-i18n="back">← 메뉴</button>
+  <span class="chip-pcb" aria-hidden="true"><svg class="wordmark" viewBox="0 0 140 20" role="img" aria-label="BITRUN"><path class="led-off" d="M17.2 0.7h1.6v2.6h-1.6zM5.2 4.7h1.6v2.6h-1.6zM9.2 4.7h1.6v2.6h-1.6zM13.2 4.7h1.6v2.6h-1.6zM17.2 8.7h1.6v2.6h-1.6zM5.2 12.7h1.6v2.6h-1.6zM9.2 12.7h1.6v2.6h-1.6zM13.2 12.7h1.6v2.6h-1.6zM17.2 16.7h1.6v2.6h-1.6zM25.2 0.7h1.6v2.6h-1.6zM41.2 0.7h1.6v2.6h-1.6zM25.2 4.7h1.6v2.6h-1.6zM29.2 4.7h1.6v2.6h-1.6zM37.2 4.7h1.6v2.6h-1.6zM41.2 4.7h1.6v2.6h-1.6zM25.2 8.7h1.6v2.6h-1.6zM29.2 8.7h1.6v2.6h-1.6zM37.2 8.7h1.6v2.6h-1.6zM41.2 8.7h1.6v2.6h-1.6zM25.2 12.7h1.6v2.6h-1.6zM29.2 12.7h1.6v2.6h-1.6zM37.2 12.7h1.6v2.6h-1.6zM41.2 12.7h1.6v2.6h-1.6zM25.2 16.7h1.6v2.6h-1.6zM41.2 16.7h1.6v2.6h-1.6zM49.2 4.7h1.6v2.6h-1.6zM53.2 4.7h1.6v2.6h-1.6zM61.2 4.7h1.6v2.6h-1.6zM65.2 4.7h1.6v2.6h-1.6zM49.2 8.7h1.6v2.6h-1.6zM53.2 8.7h1.6v2.6h-1.6zM61.2 8.7h1.6v2.6h-1.6zM65.2 8.7h1.6v2.6h-1.6zM49.2 12.7h1.6v2.6h-1.6zM53.2 12.7h1.6v2.6h-1.6zM61.2 12.7h1.6v2.6h-1.6zM65.2 12.7h1.6v2.6h-1.6zM49.2 16.7h1.6v2.6h-1.6zM53.2 16.7h1.6v2.6h-1.6zM61.2 16.7h1.6v2.6h-1.6zM65.2 16.7h1.6v2.6h-1.6zM89.2 0.7h1.6v2.6h-1.6zM77.2 4.7h1.6v2.6h-1.6zM81.2 4.7h1.6v2.6h-1.6zM85.2 4.7h1.6v2.6h-1.6zM89.2 8.7h1.6v2.6h-1.6zM77.2 12.7h1.6v2.6h-1.6zM81.2 12.7h1.6v2.6h-1.6zM89.2 12.7h1.6v2.6h-1.6zM77.2 16.7h1.6v2.6h-1.6zM81.2 16.7h1.6v2.6h-1.6zM85.2 16.7h1.6v2.6h-1.6zM101.2 0.7h1.6v2.6h-1.6zM105.2 0.7h1.6v2.6h-1.6zM109.2 0.7h1.6v2.6h-1.6zM101.2 4.7h1.6v2.6h-1.6zM105.2 4.7h1.6v2.6h-1.6zM109.2 4.7h1.6v2.6h-1.6zM101.2 8.7h1.6v2.6h-1.6zM105.2 8.7h1.6v2.6h-1.6zM109.2 8.7h1.6v2.6h-1.6zM101.2 12.7h1.6v2.6h-1.6zM105.2 12.7h1.6v2.6h-1.6zM109.2 12.7h1.6v2.6h-1.6zM97.2 16.7h1.6v2.6h-1.6zM113.2 16.7h1.6v2.6h-1.6zM125.2 0.7h1.6v2.6h-1.6zM129.2 0.7h1.6v2.6h-1.6zM133.2 0.7h1.6v2.6h-1.6zM129.2 4.7h1.6v2.6h-1.6zM133.2 4.7h1.6v2.6h-1.6zM125.2 8.7h1.6v2.6h-1.6zM133.2 8.7h1.6v2.6h-1.6zM125.2 12.7h1.6v2.6h-1.6zM129.2 12.7h1.6v2.6h-1.6zM125.2 16.7h1.6v2.6h-1.6zM129.2 16.7h1.6v2.6h-1.6zM133.2 16.7h1.6v2.6h-1.6z"/><path class="led-on" d="M1.2 0.7h1.6v2.6h-1.6zM5.2 0.7h1.6v2.6h-1.6zM9.2 0.7h1.6v2.6h-1.6zM13.2 0.7h1.6v2.6h-1.6zM1.2 4.7h1.6v2.6h-1.6zM17.2 4.7h1.6v2.6h-1.6zM1.2 8.7h1.6v2.6h-1.6zM5.2 8.7h1.6v2.6h-1.6zM9.2 8.7h1.6v2.6h-1.6zM13.2 8.7h1.6v2.6h-1.6zM1.2 12.7h1.6v2.6h-1.6zM17.2 12.7h1.6v2.6h-1.6zM1.2 16.7h1.6v2.6h-1.6zM5.2 16.7h1.6v2.6h-1.6zM9.2 16.7h1.6v2.6h-1.6zM13.2 16.7h1.6v2.6h-1.6zM29.2 0.7h1.6v2.6h-1.6zM33.2 0.7h1.6v2.6h-1.6zM37.2 0.7h1.6v2.6h-1.6zM33.2 4.7h1.6v2.6h-1.6zM33.2 8.7h1.6v2.6h-1.6zM33.2 12.7h1.6v2.6h-1.6zM29.2 16.7h1.6v2.6h-1.6zM33.2 16.7h1.6v2.6h-1.6zM37.2 16.7h1.6v2.6h-1.6zM49.2 0.7h1.6v2.6h-1.6zM53.2 0.7h1.6v2.6h-1.6zM57.2 0.7h1.6v2.6h-1.6zM61.2 0.7h1.6v2.6h-1.6zM65.2 0.7h1.6v2.6h-1.6zM57.2 4.7h1.6v2.6h-1.6zM57.2 8.7h1.6v2.6h-1.6zM57.2 12.7h1.6v2.6h-1.6zM57.2 16.7h1.6v2.6h-1.6zM73.2 0.7h1.6v2.6h-1.6zM77.2 0.7h1.6v2.6h-1.6zM81.2 0.7h1.6v2.6h-1.6zM85.2 0.7h1.6v2.6h-1.6zM73.2 4.7h1.6v2.6h-1.6zM89.2 4.7h1.6v2.6h-1.6zM73.2 8.7h1.6v2.6h-1.6zM77.2 8.7h1.6v2.6h-1.6zM81.2 8.7h1.6v2.6h-1.6zM85.2 8.7h1.6v2.6h-1.6zM73.2 12.7h1.6v2.6h-1.6zM85.2 12.7h1.6v2.6h-1.6zM73.2 16.7h1.6v2.6h-1.6zM89.2 16.7h1.6v2.6h-1.6zM97.2 0.7h1.6v2.6h-1.6zM113.2 0.7h1.6v2.6h-1.6zM97.2 4.7h1.6v2.6h-1.6zM113.2 4.7h1.6v2.6h-1.6zM97.2 8.7h1.6v2.6h-1.6zM113.2 8.7h1.6v2.6h-1.6zM97.2 12.7h1.6v2.6h-1.6zM113.2 12.7h1.6v2.6h-1.6zM101.2 16.7h1.6v2.6h-1.6zM105.2 16.7h1.6v2.6h-1.6zM109.2 16.7h1.6v2.6h-1.6zM121.2 0.7h1.6v2.6h-1.6zM137.2 0.7h1.6v2.6h-1.6zM121.2 4.7h1.6v2.6h-1.6zM125.2 4.7h1.6v2.6h-1.6zM137.2 4.7h1.6v2.6h-1.6zM121.2 8.7h1.6v2.6h-1.6zM129.2 8.7h1.6v2.6h-1.6zM137.2 8.7h1.6v2.6h-1.6zM121.2 12.7h1.6v2.6h-1.6zM133.2 12.7h1.6v2.6h-1.6zM137.2 12.7h1.6v2.6h-1.6zM121.2 16.7h1.6v2.6h-1.6zM137.2 16.7h1.6v2.6h-1.6z"/></svg></span>
+  <span class="bar-title" id="barTitle">Simulation</span>
+</header>
+
+<style>
+.menu{position:relative;margin:24px 0 36px;border:1px solid var(--line);background:var(--panel);height:clamp(460px,80vh,720px);overflow:hidden}
+.menu-stage{position:absolute;inset:0}
+.menu-panel{position:absolute;left:24px;top:24px;width:min(330px,calc(100% - 48px));display:grid;gap:16px;padding:20px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 90%,transparent)}
+.menu-panel h1{line-height:0}
+.tagline{color:var(--muted);font-size:14px}
+.menu-list{display:grid;gap:8px}
+.menu-item{display:grid;gap:1px;text-align:left;padding:11px 14px;border:1px solid var(--line);background:var(--paper);border-radius:3px;cursor:pointer}
+.menu-item:hover{border-color:var(--teal)}
+.menu-item b{font:500 16px/1.3 var(--mono);letter-spacing:.04em}
+.menu-item span{font-size:12.5px;color:var(--muted)}
+@media (max-width:700px){.menu{height:auto;display:grid}.menu-stage{position:relative;height:300px;border-bottom:1px solid var(--line)}.menu-panel{position:static;width:auto;border:0}}
+</style>
+<section class="view" id="view-menu">
+  <div class="menu">
+    <div class="menu-stage" id="menuStage"><canvas id="gl"></canvas><div class="loadmsg" data-i18n="loading">모델을 불러오는 중입니다…</div></div>
+    <div class="menu-panel">
+      <h1><span class="chip-pcb"><svg class="wordmark" viewBox="0 0 140 20" role="img" aria-label="BITRUN"><path class="led-off" d="M17.2 0.7h1.6v2.6h-1.6zM5.2 4.7h1.6v2.6h-1.6zM9.2 4.7h1.6v2.6h-1.6zM13.2 4.7h1.6v2.6h-1.6zM17.2 8.7h1.6v2.6h-1.6zM5.2 12.7h1.6v2.6h-1.6zM9.2 12.7h1.6v2.6h-1.6zM13.2 12.7h1.6v2.6h-1.6zM17.2 16.7h1.6v2.6h-1.6zM25.2 0.7h1.6v2.6h-1.6zM41.2 0.7h1.6v2.6h-1.6zM25.2 4.7h1.6v2.6h-1.6zM29.2 4.7h1.6v2.6h-1.6zM37.2 4.7h1.6v2.6h-1.6zM41.2 4.7h1.6v2.6h-1.6zM25.2 8.7h1.6v2.6h-1.6zM29.2 8.7h1.6v2.6h-1.6zM37.2 8.7h1.6v2.6h-1.6zM41.2 8.7h1.6v2.6h-1.6zM25.2 12.7h1.6v2.6h-1.6zM29.2 12.7h1.6v2.6h-1.6zM37.2 12.7h1.6v2.6h-1.6zM41.2 12.7h1.6v2.6h-1.6zM25.2 16.7h1.6v2.6h-1.6zM41.2 16.7h1.6v2.6h-1.6zM49.2 4.7h1.6v2.6h-1.6zM53.2 4.7h1.6v2.6h-1.6zM61.2 4.7h1.6v2.6h-1.6zM65.2 4.7h1.6v2.6h-1.6zM49.2 8.7h1.6v2.6h-1.6zM53.2 8.7h1.6v2.6h-1.6zM61.2 8.7h1.6v2.6h-1.6zM65.2 8.7h1.6v2.6h-1.6zM49.2 12.7h1.6v2.6h-1.6zM53.2 12.7h1.6v2.6h-1.6zM61.2 12.7h1.6v2.6h-1.6zM65.2 12.7h1.6v2.6h-1.6zM49.2 16.7h1.6v2.6h-1.6zM53.2 16.7h1.6v2.6h-1.6zM61.2 16.7h1.6v2.6h-1.6zM65.2 16.7h1.6v2.6h-1.6zM89.2 0.7h1.6v2.6h-1.6zM77.2 4.7h1.6v2.6h-1.6zM81.2 4.7h1.6v2.6h-1.6zM85.2 4.7h1.6v2.6h-1.6zM89.2 8.7h1.6v2.6h-1.6zM77.2 12.7h1.6v2.6h-1.6zM81.2 12.7h1.6v2.6h-1.6zM89.2 12.7h1.6v2.6h-1.6zM77.2 16.7h1.6v2.6h-1.6zM81.2 16.7h1.6v2.6h-1.6zM85.2 16.7h1.6v2.6h-1.6zM101.2 0.7h1.6v2.6h-1.6zM105.2 0.7h1.6v2.6h-1.6zM109.2 0.7h1.6v2.6h-1.6zM101.2 4.7h1.6v2.6h-1.6zM105.2 4.7h1.6v2.6h-1.6zM109.2 4.7h1.6v2.6h-1.6zM101.2 8.7h1.6v2.6h-1.6zM105.2 8.7h1.6v2.6h-1.6zM109.2 8.7h1.6v2.6h-1.6zM101.2 12.7h1.6v2.6h-1.6zM105.2 12.7h1.6v2.6h-1.6zM109.2 12.7h1.6v2.6h-1.6zM97.2 16.7h1.6v2.6h-1.6zM113.2 16.7h1.6v2.6h-1.6zM125.2 0.7h1.6v2.6h-1.6zM129.2 0.7h1.6v2.6h-1.6zM133.2 0.7h1.6v2.6h-1.6zM129.2 4.7h1.6v2.6h-1.6zM133.2 4.7h1.6v2.6h-1.6zM125.2 8.7h1.6v2.6h-1.6zM133.2 8.7h1.6v2.6h-1.6zM125.2 12.7h1.6v2.6h-1.6zM129.2 12.7h1.6v2.6h-1.6zM125.2 16.7h1.6v2.6h-1.6zM129.2 16.7h1.6v2.6h-1.6zM133.2 16.7h1.6v2.6h-1.6z"/><path class="led-on" d="M1.2 0.7h1.6v2.6h-1.6zM5.2 0.7h1.6v2.6h-1.6zM9.2 0.7h1.6v2.6h-1.6zM13.2 0.7h1.6v2.6h-1.6zM1.2 4.7h1.6v2.6h-1.6zM17.2 4.7h1.6v2.6h-1.6zM1.2 8.7h1.6v2.6h-1.6zM5.2 8.7h1.6v2.6h-1.6zM9.2 8.7h1.6v2.6h-1.6zM13.2 8.7h1.6v2.6h-1.6zM1.2 12.7h1.6v2.6h-1.6zM17.2 12.7h1.6v2.6h-1.6zM1.2 16.7h1.6v2.6h-1.6zM5.2 16.7h1.6v2.6h-1.6zM9.2 16.7h1.6v2.6h-1.6zM13.2 16.7h1.6v2.6h-1.6zM29.2 0.7h1.6v2.6h-1.6zM33.2 0.7h1.6v2.6h-1.6zM37.2 0.7h1.6v2.6h-1.6zM33.2 4.7h1.6v2.6h-1.6zM33.2 8.7h1.6v2.6h-1.6zM33.2 12.7h1.6v2.6h-1.6zM29.2 16.7h1.6v2.6h-1.6zM33.2 16.7h1.6v2.6h-1.6zM37.2 16.7h1.6v2.6h-1.6zM49.2 0.7h1.6v2.6h-1.6zM53.2 0.7h1.6v2.6h-1.6zM57.2 0.7h1.6v2.6h-1.6zM61.2 0.7h1.6v2.6h-1.6zM65.2 0.7h1.6v2.6h-1.6zM57.2 4.7h1.6v2.6h-1.6zM57.2 8.7h1.6v2.6h-1.6zM57.2 12.7h1.6v2.6h-1.6zM57.2 16.7h1.6v2.6h-1.6zM73.2 0.7h1.6v2.6h-1.6zM77.2 0.7h1.6v2.6h-1.6zM81.2 0.7h1.6v2.6h-1.6zM85.2 0.7h1.6v2.6h-1.6zM73.2 4.7h1.6v2.6h-1.6zM89.2 4.7h1.6v2.6h-1.6zM73.2 8.7h1.6v2.6h-1.6zM77.2 8.7h1.6v2.6h-1.6zM81.2 8.7h1.6v2.6h-1.6zM85.2 8.7h1.6v2.6h-1.6zM73.2 12.7h1.6v2.6h-1.6zM85.2 12.7h1.6v2.6h-1.6zM73.2 16.7h1.6v2.6h-1.6zM89.2 16.7h1.6v2.6h-1.6zM97.2 0.7h1.6v2.6h-1.6zM113.2 0.7h1.6v2.6h-1.6zM97.2 4.7h1.6v2.6h-1.6zM113.2 4.7h1.6v2.6h-1.6zM97.2 8.7h1.6v2.6h-1.6zM113.2 8.7h1.6v2.6h-1.6zM97.2 12.7h1.6v2.6h-1.6zM113.2 12.7h1.6v2.6h-1.6zM101.2 16.7h1.6v2.6h-1.6zM105.2 16.7h1.6v2.6h-1.6zM109.2 16.7h1.6v2.6h-1.6zM121.2 0.7h1.6v2.6h-1.6zM137.2 0.7h1.6v2.6h-1.6zM121.2 4.7h1.6v2.6h-1.6zM125.2 4.7h1.6v2.6h-1.6zM137.2 4.7h1.6v2.6h-1.6zM121.2 8.7h1.6v2.6h-1.6zM129.2 8.7h1.6v2.6h-1.6zM137.2 8.7h1.6v2.6h-1.6zM121.2 12.7h1.6v2.6h-1.6zM133.2 12.7h1.6v2.6h-1.6zM137.2 12.7h1.6v2.6h-1.6zM121.2 16.7h1.6v2.6h-1.6zM137.2 16.7h1.6v2.6h-1.6z"/></svg></span></h1>
+      <p class="tagline" data-i18n="tagline">마이크로비트 캠 보행 로봇의 3인칭 슈팅</p>
+      <nav class="menu-list" aria-label="메뉴">
+        <button class="menu-item" data-go="single"><b>Single</b><span data-i18n="m_single">작은 행성에서 외계 벌레 떼 막기</span></button>
+        <button class="menu-item" data-go="simulation"><b>Simulation</b><span data-i18n="m_sim">비트런 1대를 직접 조종</span></button>
+        <button class="menu-item" data-go="options"><b>Setting</b><span data-i18n="m_set">언어와 화면</span></button>
+      </nav>
+    </div>
+  </div>
+</section>
+
+<style>
+/* the game keeps its own night-sky colours in both page themes */
+.game{position:relative;margin:16px 0 10px;border:1px solid var(--line);background:#10122b;height:clamp(420px,80vh,780px);overflow:hidden;cursor:crosshair;touch-action:none;color:#eef0ff;font:500 13px/1.3 var(--mono)}
+.game:focus-visible{outline-offset:-2px}
+.g-hud{position:absolute;left:14px;top:12px;display:flex;gap:16px;letter-spacing:.06em;pointer-events:none}
+.g-cells{position:absolute;right:14px;top:12px;display:flex;gap:5px;pointer-events:none}
+.g-cells i{width:26px;height:10px;border-radius:5px;border:1px solid #eef0ff;opacity:.45}
+.g-cells i.on{background:#eef0ff;opacity:1}
+.g-charge{position:absolute;left:50%;bottom:16px;width:min(240px,50%);height:6px;transform:translateX(-50%);border:1px solid rgba(238,240,255,.7);pointer-events:none}
+.g-charge i{display:block;height:100%;width:0;background:#ff3038}
+.g-charge b{position:absolute;top:-3px;bottom:-3px;left:66.7%;width:1px;background:#eef0ff}
+.g-banner{position:absolute;left:0;right:0;top:22%;text-align:center;font-size:20px;letter-spacing:.14em;pointer-events:none}
+.g-panel{position:absolute;inset:0;display:grid;place-items:center;background:rgba(16,18,43,.62);padding:20px;cursor:default}
+.g-panel>div{display:grid;gap:12px;justify-items:start;max-width:440px;font:400 15px/1.6 var(--sans)}
+.g-panel h1{font:500 24px/1.2 var(--mono);letter-spacing:.06em}
+.g-panel .btn{background:#eef0ff;color:#10122b;border-color:#eef0ff;padding:8px 18px;font-size:14px}
+.g-panel .hint{color:#b9bdd9}
+.game .loadmsg{color:#b9bdd9}
+</style>
+<section class="view" id="view-single" hidden>
+  <div class="game" id="gameStage" tabindex="0" aria-label="Single 게임 화면">
+    <div class="g-hud"><span id="gWave">WAVE 1</span><span id="gKills">처치 0</span></div>
+    <div class="g-cells" id="gCells" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+    <div class="g-charge" aria-hidden="true"><i id="gCharge"></i><b></b></div>
+    <div class="g-banner" id="gBanner" hidden></div>
+    <div class="g-panel" id="gPanel"><div>
+      <h1 id="gTitle">Single</h1>
+      <p id="gText">작은 행성으로 몰려오는 외계 벌레를 LED 레이저로 막으세요. 등 뒤 배터리 세 칸이 모두 꺼지면 끝납니다.</p>
+      <button class="btn" id="gBtn">시작</button>
+      <p class="hint" id="gHint">W S 전진·후진 · A D 방향 전환 · 마우스로 조준 · 클릭이나 Space로 레이저 (2초 중간, 3초 넘게 누르고 떼면 강함)</p>
+    </div></div>
+  </div>
+</section>
+
+<style>
+.sheet-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end;padding:22px 0 18px;border-bottom:1px solid var(--line)}
+.sheet-head h1{font-size:26px;line-height:1.25;letter-spacing:-.01em}
+.lede{color:var(--muted);max-width:62ch;margin-top:6px}
+.titleblock{display:grid;grid-template-columns:repeat(4,auto);border:1px solid var(--line);background:var(--panel);font:400 12px/1.35 var(--mono)}
+.titleblock div{padding:7px 12px;border-left:1px solid var(--line)}
+.titleblock div:first-child{border-left:0}
+.titleblock b{display:block;font-weight:500;color:var(--muted);font-size:10px;letter-spacing:.06em}
+@media (max-width:860px){.sheet-head{grid-template-columns:minmax(0,1fr)}.titleblock{grid-template-columns:repeat(2,minmax(0,1fr))}.titleblock div:nth-child(3){border-left:0}.titleblock div:nth-child(n+3){border-top:1px solid var(--line)}}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 348px;gap:20px;padding:20px 0 8px;align-items:start}
+.viewport{position:sticky;top:12px;background:var(--panel);border:1px solid var(--line);height:clamp(400px,68vh,680px);overflow:hidden;touch-action:none}
+.hud{position:absolute;left:12px;top:10px;font:400 12px/1.5 var(--mono);color:var(--ink);pointer-events:none;background:color-mix(in srgb,var(--panel) 82%,transparent);padding:4px 8px;border:1px solid var(--line)}
+.hud b{font-weight:500;color:var(--teal)}
+.keys{position:absolute;left:12px;bottom:10px;font:400 11px/1.4 var(--mono);color:var(--muted);pointer-events:none}
+.labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.labels span{position:absolute;transform:translate(-50%,-140%);font:400 11px/1.2 var(--mono);white-space:nowrap;background:var(--panel);border:1px solid var(--line);padding:2px 5px;color:var(--ink)}
+.labels span.crit{border-color:var(--led);color:var(--led)}
+.rail{display:grid;gap:14px;min-width:0}
+.group{border:1px solid var(--line);background:var(--panel);padding:12px 12px 13px;display:grid;gap:9px;min-width:0}
+.group h2{font:500 11px/1.2 var(--mono);letter-spacing:.08em;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+.group h2 .mono{letter-spacing:0;color:var(--ink)}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pad .btn{text-align:center}
+.pad [data-drive=fwd]{grid-area:1/2}.pad [data-drive=left]{grid-area:2/1}.pad [data-drive=stop]{grid-area:2/2}.pad [data-drive=right]{grid-area:2/3}.pad [data-drive=back]{grid-area:3/2}
+.slider{display:grid;grid-template-columns:76px minmax(0,1fr) 62px;gap:8px;align-items:center;font-size:13px}
+.slider output{font:400 12px var(--mono);text-align:right}
+input[type=range]{width:100%;accent-color:var(--teal)}
+.charge{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+.meter{position:relative;height:10px;background:var(--paper);border:1px solid var(--line)}
+.meter i{display:block;height:100%;width:0;background:#ff3038}
+.meter b{position:absolute;top:-3px;bottom:-3px;left:66.7%;width:1px;background:var(--ink)}
+.charge span{font:400 12px var(--mono);min-width:104px;text-align:right}
+.faces{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.face{border:1px solid var(--line);background:var(--pcb);padding:5px 4px 3px;border-radius:3px;cursor:pointer;display:grid;gap:2px;justify-items:center}
+.face svg{width:30px;height:30px;display:block}
+.face small{font:400 9px/1.2 var(--mono);color:#9fb0ae;letter-spacing:.02em}
+.face[aria-pressed="true"]{outline:2px solid var(--teal);outline-offset:1px}
+.editor{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center}
+.matrix{display:grid;grid-template-columns:repeat(5,18px);gap:4px;background:var(--pcb);padding:8px;border-radius:4px}
+.matrix button{width:18px;height:22px;padding:0;border:0;border-radius:2px;background:#3a1418;cursor:pointer}
+.matrix button[aria-pressed="true"]{background:#ff3038;box-shadow:0 0 6px #ff303899}
+.cells{display:flex;gap:6px}
+.cell{width:54px;height:22px;border:1px solid var(--line);border-radius:11px;background:var(--paper);cursor:pointer;padding:0}
+.cell[aria-pressed="true"]{background:var(--teal);border-color:var(--teal)}
+.swatch{width:28px;height:28px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line);cursor:pointer;padding:0}
+.swatch[aria-pressed="true"]{box-shadow:0 0 0 2px var(--ink)}
+.swatch.custom{position:relative;overflow:hidden;background:conic-gradient(#e02437,#f2c230,#7db928,#009999,#2f6fde,#7a5bd6,#e02437);display:inline-block}
+.swatch.custom input{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);opacity:0;cursor:pointer;padding:0;border:0}
+.part{display:inline-flex;align-items:center;gap:6px}
+.part i{width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 1px var(--line);background:#009999}
+@media (max-width:980px){.stage{grid-template-columns:minmax(0,1fr)}.viewport{position:relative;top:0;height:clamp(340px,58vh,560px)}.rail{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}}
+</style>
+<section class="view" id="view-simulation" hidden>
+  <div class="sheet-head">
+    <div>
+      <h1>Simulation</h1>
+      <p class="lede" data-i18n="sim_lede">비트런 1대를 직접 조종해 보는 화면입니다. 납품 파일(GLB와 런타임 모듈)을 그대로 불러와 움직입니다.</p>
+    </div>
+    <div class="titleblock">
+      <div><b data-i18n="tb_format">형식</b>glTF 2.0 · GLB</div>
+      <div><b data-i18n="tb_size">실물 크기</b>177 × 101 × 107 mm</div>
+      <div><b data-i18n="tb_scale">게임 배율</b>× 10</div>
+      <div><b data-i18n="tb_axes">전방 / 왼쪽</b>+Z / +X</div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="viewport" id="viewport" tabindex="0" aria-label="3D 화면. 드래그로 회전, W A S D로 조종, 스페이스로 레이저">
+      <div class="labels" id="labels"></div>
+      <div class="hud" id="hud"><b>LOD0</b> · 20,080</div>
+      <div class="keys" data-i18n="keys">드래그 회전 · 휠 확대 · W A S D 조종 · Space 레이저 (길게 눌러 모으기)</div>
+      <div class="loadmsg" data-i18n="loading">모델을 불러오는 중입니다…</div>
+    </div>
+
+    <div class="rail">
+      <div class="group">
+        <h2><span data-i18n="g_drive">조종</span> <span class="mono" id="speedRead">정지</span></h2>
+        <div class="pad">
+          <button class="btn" data-drive="fwd" aria-pressed="false" data-i18n="d_fwd">전진</button>
+          <button class="btn" data-drive="left" aria-pressed="false" data-i18n="d_left">좌회전</button>
+          <button class="btn" data-drive="stop" aria-pressed="true" data-i18n="d_stop">정지</button>
+          <button class="btn" data-drive="right" aria-pressed="false" data-i18n="d_right">우회전</button>
+          <button class="btn" data-drive="back" aria-pressed="false" data-i18n="d_back">후진</button>
+        </div>
+        <label class="slider" for="rev"><span data-i18n="l_rev">캠 회전</span><input type="range" id="rev" min="0.5" max="4" step="0.1" value="1.5"><output id="revOut" for="rev">90 rpm</output></label>
+        <div class="row">
+          <button class="btn" id="fire" data-i18n="b_laser">레이저</button>
+          <button class="btn" id="hitBtn" data-i18n="b_hit">피격</button>
+          <button class="btn warn" id="dieBtn">쓰러짐</button>
+        </div>
+        <div class="charge">
+          <div class="meter" aria-hidden="true"><i id="chargeBar"></i><b></b></div>
+          <span id="chargeRead">대기</span>
+        </div>
+        <p class="hint" data-i18n="h_fire">레이저 버튼이나 Space를 짧게 누르면 한 발이 나갑니다. 2초 누르면 중간, 3초 넘게 누르고 있다가 떼면 강한 레이저입니다.</p>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_aim">레이저 조준</span> <span class="mono" id="aimRead">정면</span></h2>
+        <label class="slider" for="aimYaw"><span data-i18n="l_yaw">좌우</span><input type="range" id="aimYaw" min="-40" max="40" step="1" value="0"><output id="yawOut" for="aimYaw">0°</output></label>
+        <label class="slider" for="aimPitch"><span data-i18n="l_pitch">상하</span><input type="range" id="aimPitch" min="-25" max="35" step="1" value="0"><output id="pitchOut" for="aimPitch">0°</output></label>
+        <p class="hint" data-i18n="h_aim">탄은 LED 매트릭스에서 나와 조준한 방향으로 날아갑니다. LED 면이 14–24° 사이로 흔들려도 방향은 그대로입니다.</p>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_face">LED 표정</span> <span class="mono" id="faceRead">HAPPY</span></h2>
+        <div class="faces" id="faces"></div>
+        <div class="editor">
+          <div class="matrix" id="matrix" role="group" aria-label="5×5 LED"></div>
+          <p class="hint" data-i18n="h_led">LED를 눌러 직접 그릴 수 있습니다. 레이저를 모으는 동안에는 바깥 줄부터 불이 차오릅니다.</p>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_health">체력</span></h2>
+        <div class="row" style="align-items:center;gap:14px">
+          <div class="cells" id="cells" role="group">
+            <button class="cell" data-cell="1" aria-pressed="true" aria-label="1"></button>
+            <button class="cell" data-cell="2" aria-pressed="true" aria-label="2"></button>
+            <button class="cell" data-cell="3" aria-pressed="true" aria-label="3"></button>
+          </div>
+          <span class="hint" data-i18n="h_health">등 뒤 AAA 3개가 체력 표시입니다.</span>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_color">색 바꾸기</span> <span class="mono" id="partRead">전체</span></h2>
+        <div class="row" id="parts" role="group">
+          <button class="btn part" data-part="all" aria-pressed="true">전체</button>
+          <button class="btn part" data-part="body" aria-pressed="false"><i></i><span>몸체</span></button>
+          <button class="btn part" data-part="leg_L_0" aria-pressed="false"><i></i><span>왼다리 안</span></button>
+          <button class="btn part" data-part="leg_L_1" aria-pressed="false"><i></i><span>왼다리 밖</span></button>
+          <button class="btn part" data-part="leg_R_0" aria-pressed="false"><i></i><span>오른다리 안</span></button>
+          <button class="btn part" data-part="leg_R_1" aria-pressed="false"><i></i><span>오른다리 밖</span></button>
+        </div>
+        <div class="row" id="swatches" role="group">
+          <button class="swatch" data-color="#009999" style="background:#009999" aria-label="teal"></button>
+          <button class="swatch" data-color="#2F6FDE" style="background:#2F6FDE" aria-label="blue"></button>
+          <button class="swatch" data-color="#7A5BD6" style="background:#7A5BD6" aria-label="violet"></button>
+          <button class="swatch" data-color="#D9363E" style="background:#D9363E" aria-label="red"></button>
+          <button class="swatch" data-color="#F08A24" style="background:#F08A24" aria-label="orange"></button>
+          <button class="swatch" data-color="#F2C230" style="background:#F2C230" aria-label="yellow"></button>
+          <button class="swatch" data-color="#7DB928" style="background:#7DB928" aria-label="lime"></button>
+          <button class="swatch" data-color="#F2F2EE" style="background:#F2F2EE" aria-label="white"></button>
+          <button class="swatch" data-color="#55606B" style="background:#55606B" aria-label="graphite"></button>
+          <button class="swatch" data-color="#2B2F36" style="background:#2B2F36" aria-label="black"></button>
+          <label class="swatch custom"><input type="color" id="customColor" value="#009999" aria-label="custom colour"></label>
+        </div>
+        <div class="row" id="presets" role="group"></div>
+        <p class="hint" data-i18n="h_color">부위를 고르고 색을 누르세요. 다리판 네 장과 몸체를 따로 칠할 수 있습니다.</p>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_view">표시</span></h2>
+        <div class="row" id="lods">
+          <button class="btn" data-lod="0" aria-pressed="true">LOD0</button>
+          <button class="btn" data-lod="1" aria-pressed="false">LOD1</button>
+          <button class="btn" data-lod="2" aria-pressed="false">LOD2</button>
+        </div>
+        <div class="row">
+          <button class="btn" data-toggle="ink" aria-pressed="true" data-i18n="t_ink">잉크 외곽선</button>
+          <button class="btn" data-toggle="hit" aria-pressed="false" data-i18n="t_hit">히트박스</button>
+          <button class="btn" data-toggle="sock" aria-pressed="false" data-i18n="t_sock">소켓</button>
+          <button class="btn" data-toggle="wire" aria-pressed="false" data-i18n="t_wire">와이어프레임</button>
+        </div>
+        <div class="row" id="views">
+          <button class="btn" data-view="tps" data-i18n="v_tps">3인칭</button>
+          <button class="btn" data-view="q">3/4</button>
+          <button class="btn" data-view="front" data-i18n="v_front">정면</button>
+          <button class="btn" data-view="side" data-i18n="v_side">측면</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2><span data-i18n="g_clips">GLB 내장 클립</span> <span class="mono" id="clipRead">런타임 구동 중</span></h2>
+        <div class="row" id="clips">
+          <button class="btn" data-clip="Idle">Idle</button><button class="btn" data-clip="Walk">Walk</button><button class="btn" data-clip="WalkBack">WalkBack</button><button class="btn" data-clip="TurnLeft">TurnLeft</button><button class="btn" data-clip="TurnRight">TurnRight</button><button class="btn" data-clip="Fire">Fire</button><button class="btn" data-clip="Hit">Hit</button><button class="btn" data-clip="Death">Death</button>
+        </div>
+        <p class="hint" data-i18n="h_clips">Unity·Unreal·Godot처럼 런타임 모듈을 쓰지 않는 엔진용으로 구워 둔 클립입니다. 조종 버튼을 누르면 런타임 구동으로 돌아갑니다.</p>
+      </div>
+    </div>
+  </div>
+
+<style>
+.sec{padding:36px 0 4px;display:grid;gap:16px}
+.sec>h2{font-size:20px;letter-spacing:-.01em}
+.sec>p{max-width:68ch}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+@media (max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.facts{display:grid;border-top:1px solid var(--line);margin:0}
+.facts>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:11px 0;border-bottom:1px solid var(--line)}
+.facts dt{font:500 15px/1.4 var(--mono);color:var(--teal)}
+.facts dt small{display:block;font:400 11px/1.4 var(--mono);color:var(--muted)}
+.facts dd{margin:0}
+@media (max-width:560px){.facts>div{grid-template-columns:minmax(0,1fr);gap:2px}}
+.budget{display:grid;gap:8px;border:1px solid var(--line);background:var(--panel);padding:14px}
+.bar-row{display:grid;grid-template-columns:54px minmax(0,1fr) 62px;gap:10px;align-items:center;font:400 12px/1.3 var(--mono)}
+.track{height:18px;background:var(--paper);display:flex;border:1px solid var(--line)}
+.track i{display:block;height:100%}
+.seg-hidden{background:repeating-linear-gradient(135deg,var(--led) 0 3px,transparent 3px 6px)}
+.seg-spring{background:color-mix(in srgb,var(--led) 45%,var(--paper))}
+.seg-keep{background:var(--teal)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:5px;border:1px solid var(--line)}
+.tbl{overflow-x:auto;border:1px solid var(--line);background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:430px;font-size:13.5px;line-height:1.5}
+td:first-child{white-space:nowrap}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 11px/1.3 var(--mono);letter-spacing:.06em;color:var(--muted);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+code{font:400 12.5px var(--mono);background:var(--teal-soft);padding:1px 5px;border-radius:2px}
+.tree{margin:0;padding:14px;border:1px solid var(--line);background:var(--panel);font:400 12.5px/1.7 var(--mono);overflow-x:auto;white-space:pre}
+.tree em{font-style:normal;color:var(--muted)}
+.checks{margin:0;padding:0;list-style:none;display:grid;gap:0;border-top:1px solid var(--line);max-width:84ch}
+.checks li{padding:12px 0 12px 22px;border-bottom:1px solid var(--line);position:relative}
+.checks li::before{content:"";position:absolute;left:2px;top:19px;width:9px;height:9px;border:2px solid var(--led);border-radius:50%}
+.checks b{font-weight:600}
+.foot{padding:28px 0 44px;color:var(--muted);font-size:13px}
+</style>
+  <section class="sec">
+    <h2 data-i18n="s1_h">원본 모델에서 읽은 것</h2>
+    <p data-i18n="s1_p">업로드한 패키지의 <code>model.json</code>을 디코딩해 메시를 색상·연결 단위로 쪼개고, 캠과 홈 기구를 물리 엔진 없이 다시 풀었습니다.</p>
+    <div class="two">
+      <dl class="facts">
+        <div><dt>63,749<small data-i18n="f1_s">삼각형 · 렌더 메시 10개</small></dt><dd data-i18n="f1_d">색상 그룹 44개, UV와 법선 없음. 재질은 불투명과 아크릴 두 가지 셰이더입니다.</dd></div>
+        <div><dt>51 %<small data-i18n="f2_s">32,742 삼각형</small></dt><dd data-i18n="f2_d">스탠드오프 안에 든 지름 3.8 mm 나사산 7곳입니다. 바깥에서 보이지 않아 전부 뺐습니다. 배터리 스프링 3,883개(6 %)도 원통으로 바꿨습니다.</dd></div>
+        <div><dt>19.2°<small data-i18n="f3_s">본체 기울기 평균 · 14.3–24.1°</small></dt><dd data-i18n="f3_d">홈을 잡는 가로축이 서보 축보다 11.55 mm 앞에 있어, 발이 땅에 닿으면 몸체가 뒤로 젖혀지고 얼굴이 위를 봅니다. 축 높이 39.6–41.3 mm로, 원본 물리 검증값 39.9–41.2 mm와 맞습니다.</dd></div>
+        <div><dt>24.6 mm<small data-i18n="f4_s">캠 1회전당 전진</small></dt><dd data-i18n="f4_d">미끄럼이 없다고 본 값입니다. 원본 물리 시뮬레이션은 18.5–28.0 mm였습니다. 보행은 캠 각도만으로 계산됩니다.</dd></div>
+        <div><dt>81 / 330<small data-i18n="f5_s">뒤집힌 닫힌 부품</small></dt><dd data-i18n="f5_d">좌우 복사 부품의 면 방향이 반대였습니다. 닫힌 부품은 바깥 방향으로 정리했고, 열린 가장자리가 4,543개 남아 재질은 양면으로 둡니다.</dd></div>
+      </dl>
+      <div style="display:grid;gap:14px;align-content:start">
+        <div class="budget">
+          <div class="bar-row"><span data-i18n="b_src">원본</span><div class="track"><i class="seg-hidden" style="width:51.4%"></i><i class="seg-spring" style="width:6.1%"></i><i class="seg-keep" style="width:42.5%"></i></div><span>63,749</span></div>
+          <div class="bar-row"><span>LOD0</span><div class="track"><i class="seg-keep" style="width:31.5%"></i></div><span>20,080</span></div>
+          <div class="bar-row"><span>LOD1</span><div class="track"><i class="seg-keep" style="width:11.0%"></i></div><span>7,007</span></div>
+          <div class="bar-row"><span>LOD2</span><div class="track"><i class="seg-keep" style="width:6.5%"></i></div><span>4,147</span></div>
+          <div class="legend"><span><i class="seg-hidden"></i><span data-i18n="lg_hidden">보이지 않는 나사산</span></span><span><i class="seg-spring"></i><span data-i18n="lg_spring">배터리 스프링</span></span><span><i class="seg-keep"></i><span data-i18n="lg_keep">보이는 형상</span></span></div>
+        </div>
+        <div class="tbl"><table>
+          <thead><tr><th>LOD</th><th class="n" data-i18n="th_tri">삼각형</th><th class="n" data-i18n="th_vert">정점</th><th class="n" data-i18n="th_calls">드로콜</th><th class="n" data-i18n="th_file">파일</th><th data-i18n="th_use">쓰는 곳</th></tr></thead>
+          <tbody>
+            <tr><td>LOD0</td><td class="n">20,080</td><td class="n">25,666</td><td class="n">20</td><td class="n">0.90 MB</td><td data-i18n="use0">근접, 메뉴, 컷신</td></tr>
+            <tr><td>LOD1</td><td class="n">7,007</td><td class="n">10,198</td><td class="n">20</td><td class="n">0.41 MB</td><td data-i18n="use1">플레이 기본</td></tr>
+            <tr><td>LOD2</td><td class="n">4,147</td><td class="n">6,014</td><td class="n">17</td><td class="n">0.28 MB</td><td data-i18n="use2">원거리, 다수의 적</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2 data-i18n="s2_h">에셋 구성</h2>
+    <div class="two">
+      <pre class="tree" data-i18n="tree">Bitrun                     <em>루트 · 발밑 중앙, +Z 전방</em>
+├─ chassis                 <em>몸체 · 높이와 기울기가 여기서 움직임</em>
+│  ├─ cam_L / cam_R        <em>서보 회전 스택 · X축 회전</em>
+│  ├─ leg_L_0, leg_L_1     <em>왼쪽 다리판 안쪽·바깥쪽 (반대 위상)</em>
+│  ├─ leg_R_0, leg_R_1
+│  ├─ battery_1 … 3        <em>체력 셀 · 위에서부터 꺼짐</em>
+│  ├─ face_led             <em>LED 25개 · 5×5 발광 텍스처</em>
+│  ├─ socket_laser         <em>레이저 발사점 · LED 매트릭스 중심</em>
+│  ├─ socket_battery
+│  ├─ socket_fx_servo_L / _R
+│  └─ hit_core · hit_frame · hit_leg_L / _R
+└─ socket_camera_target    <em>3인칭 카메라 주시점</em></pre>
+      <div class="tbl"><table>
+        <thead><tr><th data-i18n="th_clip">클립</th><th class="n" data-i18n="th_len">길이</th><th data-i18n="th_loop">반복</th><th data-i18n="th_what">내용</th></tr></thead>
+        <tbody>
+          <tr><td>Idle</td><td class="n">3.0 s</td><td data-i18n="yes">예</td><td data-i18n="c_idle">서보가 잠깐씩 떨며 몸체가 조금 흔들림</td></tr>
+          <tr><td>Walk · WalkBack</td><td class="n">1.0 s</td><td data-i18n="yes">예</td><td data-i18n="c_walk">캠 1회전. 재생 속도가 곧 초당 회전수</td></tr>
+          <tr><td>TurnLeft · TurnRight</td><td class="n">1.0 s</td><td data-i18n="yes">예</td><td data-i18n="c_turn">좌우 캠 역회전, 제자리 선회</td></tr>
+          <tr><td>Fire</td><td class="n">0.3 s</td><td data-i18n="no">아니오</td><td data-i18n="c_fire">발사 반동으로 몸체가 살짝 젖혀짐. LED 점등과 탄은 엔진에서 그림</td></tr>
+          <tr><td>Hit</td><td class="n">0.45 s</td><td data-i18n="no">아니오</td><td data-i18n="c_hit">몸체가 뒤로 젖혀졌다 돌아옴</td></tr>
+          <tr><td>Death</td><td class="n">1.4 s</td><td data-i18n="no">아니오</td><td data-i18n="c_death">뒤로 넘어가 등으로 누움</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="two">
+      <div class="tbl"><table>
+        <thead><tr><th data-i18n="th_hb">히트박스</th><th data-i18n="th_part">부위</th><th class="n" data-i18n="th_dmg">피해 배율</th></tr></thead>
+        <tbody>
+          <tr><td><code>hit_core</code></td><td data-i18n="hb_core">마이크로비트와 배터리</td><td class="n">× 1.5</td></tr>
+          <tr><td><code>hit_frame</code></td><td data-i18n="hb_frame">프레임과 서보</td><td class="n">× 1.0</td></tr>
+          <tr><td><code>hit_leg_L</code> · <code>hit_leg_R</code></td><td data-i18n="hb_leg">다리 스택</td><td class="n">× 0.75</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th data-i18n="th_rp">로봇 부품</th><th data-i18n="th_job">게임에서 맡는 일</th></tr></thead>
+        <tbody>
+          <tr><td>5×5 LED</td><td data-i18n="j_led">레이저 발사구, 모으기 게이지, 상태 표정. 모을 때 바깥 줄 16개가 2초에, 25개 전부가 3초에 켜짐</td></tr>
+          <tr><td data-i18n="p_bat">AAA 배터리 3개</td><td data-i18n="j_bat">체력 3칸. 카메라가 등 뒤를 보므로 HUD 없이 읽힘</td></tr>
+          <tr><td data-i18n="p_servo">서보 2개와 캠</td><td data-i18n="j_servo">차동 구동. 옆걸음 없이 전진·후진·제자리 선회</td></tr>
+          <tr><td data-i18n="p_ear">확장보드 귀 구멍</td><td data-i18n="j_ear">비워 둠. 나중에 장비를 달 수 있는 자리</td></tr>
+          <tr><td data-i18n="p_teal">청록 판</td><td data-i18n="j_teal">색 바꾸기. 몸체와 다리판 네 장이 재질 하나씩이라 따로 칠함</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2 data-i18n="s3_h">확인이 필요한 점</h2>
+    <ul class="checks">
+      <li data-i18n="k1"><b>측면 10각 판이 캠과 함께 돕니다.</b> 판 세 장(청록 1, 아크릴 2)에 회전 핀이 꼭 맞는 구멍이 있고 서보 혼 모양 홈도 있어, 원본 웹 모델과 달리 회전부로 옮겼습니다. 실물에서 이 판이 몸체에 고정돼 있다면 알려 주세요.</li>
+      <li data-i18n="k2"><b>라인트레이서 모듈만 뺐습니다.</b> 파란 기판과 센서, 핀, 고정 나사를 지웠고 앞쪽 곡선 아크릴 받침대는 남겼습니다. 받침대도 지울지 알려 주세요.</li>
+      <li data-i18n="k3"><b>레이저 수치는 임시로 정한 값입니다.</b> 조준 범위는 몸체 정면 기준 좌우 40°, 위 35°, 아래 25°이고, 탄의 세기는 보통 1, 중간 2, 강함 4로 두었습니다. 게임에서 조정하면 됩니다.</li>
+      <li data-i18n="k4"><b>실물 보폭 그대로는 느립니다.</b> 게임 배율 10에서 캠이 초당 3바퀴 돌아도 0.74 m/s입니다. 슈팅 게임 속도를 내려면 보폭을 과장하는 <code>strideGain</code> 값을 정해야 합니다.</li>
+      <li data-i18n="k5"><b>질량 중심은 추정값입니다.</b> 부품 무게를 어림해 축 위 7.3 mm, 앞 3.2 mm로 두었습니다. 좌우 캠 위상이 다를 때 몸체의 앞뒤 기울기는 좌우 평균으로 근사합니다.</li>
+    </ul>
+  </section>
+
+  <p class="foot"><span data-i18n="ft_files">파일</span>: <span class="mono">bitrun_LOD0.glb · bitrun_LOD1.glb · bitrun_LOD2.glb · js/bitrun-character.js</span> · <span data-i18n="ft_check">Three.js 0.170.0에서 확인 · glTF 검사기 오류 0, 경고 0</span></p>
+</section>
+
+<style>
+.opts{padding:22px 0 56px;display:grid;gap:14px;max-width:720px}
+.opts h1{font-size:26px;margin-bottom:4px}
+.opts .group h2{font-size:12px}
+.keys-tbl td:first-child{font-family:var(--mono);font-size:12.5px}
+</style>
+<section class="view" id="view-options" hidden>
+  <div class="opts">
+    <h1>Setting</h1>
+    <div class="group">
+      <h2><span data-i18n="o_lang">언어</span></h2>
+      <div class="row" id="langs">
+        <button class="btn" data-lang="ko" aria-pressed="true">한국어</button>
+        <button class="btn" data-lang="en" aria-pressed="false">English</button>
+      </div>
+    </div>
+    <div class="group">
+      <h2><span data-i18n="o_quality">화면 품질</span></h2>
+      <div class="row" id="quality">
+        <button class="btn" data-lod="0" aria-pressed="true"><span data-i18n="q_high">높음</span> · 20,080</button>
+        <button class="btn" data-lod="1" aria-pressed="false"><span data-i18n="q_mid">보통</span> · 7,007</button>
+        <button class="btn" data-lod="2" aria-pressed="false"><span data-i18n="q_low">낮음</span> · 4,147</button>
+      </div>
+      <p class="hint" data-i18n="o_quality_h">숫자는 로봇 한 대의 삼각형 수입니다. 적을수록 가볍게 돌아갑니다.</p>
+    </div>
+    <div class="group">
+      <h2><span data-i18n="o_ink">카툰 외곽선</span></h2>
+      <div class="row" data-setting="ink">
+        <button class="btn" data-value="1" aria-pressed="true" data-i18n="on">켜기</button>
+        <button class="btn" data-value="0" aria-pressed="false" data-i18n="off">끄기</button>
+      </div>
+    </div>
+    <div class="group">
+      <h2><span data-i18n="o_shadow">그림자</span></h2>
+      <div class="row" data-setting="shadows">
+        <button class="btn" data-value="1" aria-pressed="true" data-i18n="on">켜기</button>
+        <button class="btn" data-value="0" aria-pressed="false" data-i18n="off">끄기</button>
+      </div>
+    </div>
+    <div class="group">
+      <h2><span data-i18n="o_keys">조작</span></h2>
+      <div class="tbl"><table class="keys-tbl">
+        <tbody>
+          <tr><td data-i18n="k_move_k">W A S D · 방향키</td><td data-i18n="k_move">전진, 후진, 좌우 선회</td></tr>
+          <tr><td>Space</td><td data-i18n="k_fire">레이저. Single에서는 클릭으로도 쏩니다. 2초 누르면 중간, 3초 넘게 누르고 떼면 강한 레이저</td></tr>
+          <tr><td data-i18n="k_drag_k">마우스</td><td data-i18n="k_drag">Single에서는 조준, Simulation에서는 드래그로 시점 회전</td></tr>
+          <tr><td data-i18n="k_wheel_k">휠</td><td data-i18n="k_wheel">확대와 축소</td></tr>
+        </tbody>
+      </table></div>
+      <p class="hint" data-i18n="o_keys_h">키보드 조작은 3D 화면을 한 번 누른 뒤에 됩니다.</p>
+    </div>
+    <div class="row" style="align-items:center;gap:12px">
+      <button class="btn" id="resetBtn" data-i18n="o_reset">설정 초기화</button>
+      <span class="hint" data-i18n="o_saved">설정은 이 브라우저에만 저장됩니다.</span>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

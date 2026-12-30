@@ -3,6 +3,7 @@
 // stance geometry are solved in closed form from the values stored in the GLB.
 // The weapon is the micro:bit itself: laser bolts leave the 5x5 LED matrix and fly like missiles.
 //
+//   import { createBitrunCharacter } from './js/bitrun-character.js';
 //   const gltf = await new GLTFLoader().loadAsync('bitrun_LOD1.glb');
 //   const bot = createBitrunCharacter(THREE, gltf, { scale: 10 });
 //   scene.add(bot.root);
@@ -194,6 +195,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     return shoot(level);
   }
   function fire(level = 0) { return shoot(level); } // immediate shot: 0 normal, 1 medium, 2 strong
+  function cancelCharge() { state.trigger = false; state.hold = 0; state.charge = 0; state.level = 0; } // lets go of the trigger without shooting (pause, menu)
   function hit(strength = 1) { state.joltVel -= 2.4 * strength; state.joltRoll = 0.06 * strength * (Math.random() < 0.5 ? -1 : 1); }
   function play(name, { loop = false, fade = 0.12 } = {}) {
     const a = actions[name]; if (!a) return null;
@@ -284,7 +286,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   setFace('HAPPY'); setHealth(3); applyPose();
   return {
     root, meta, state, cone, hitboxes, sockets, materials, colorSlots, batteries, mixer, actions, bolts, shots: SHOTS.map(k => ({ name: k.name, power: k.power })), nodes: { chassis, camL, camR, laser: laserSocket, legs: legs.map(l => l.o) },
-    update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, laserRay, hit, die, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,
+    update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, cancelCharge, laserRay, hit, die, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,
     dispose() { for (const b of bolts) b.object.removeFromParent(); bolts.length = 0; for (const s of sparks) s.m.removeFromParent(); sparks.length = 0; },
     get strideMetres() { return STRIDE / 1000 * scale * strideGain; }
   };

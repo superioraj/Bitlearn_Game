@@ -1,17 +1,64 @@
-# 비트런 게임 캐릭터 에셋
+# 비트런 게임
 
-`bitrun-threejs` 패키지의 `model.json`을 3인칭 슈팅 게임용 캐릭터로 옮긴 결과물입니다.
-물리 엔진 없이 캠 각도만으로 걷고, 마이크로비트 LED 매트릭스에서 레이저 탄을 쏩니다.
+마이크로비트 캠 보행 로봇 비트런(Bitrun)이 주인공인 3인칭 슈팅 게임과 그 캐릭터 에셋입니다.
+`bitrun-threejs` 패키지의 `model.json`을 게임용 캐릭터로 옮겼습니다. 물리 엔진 없이 캠 각도만으로 걷고, 마이크로비트 LED 매트릭스에서 레이저 탄을 쏩니다.
 길게 누르면 레이저를 모아 더 센 탄을 쏘고, 몸체와 다리판 네 장의 색을 따로 바꿀 수 있습니다.
 
-## 파일
+## 게임 사이트
+
+`index.html`을 열면 메뉴가 나옵니다. 빌드 과정 없이 정적 파일만으로 돌아갑니다.
+
+| 메뉴 | 내용 |
+| --- | --- |
+| Single | 3인칭 슈팅 스케치. 작은 행성 위에서 몰려오는 외계 벌레를 LED 레이저로 막습니다 |
+| Simulation | 비트런 1대를 직접 몰아 보는 화면. 색 바꾸기, 표정, 체력, 내장 클립 확인 |
+| Setting | 언어(한국어·English), 그래픽 품질(LOD), 잉크 외곽선, 그림자, 조작 안내 |
+
+### Single 규칙 (스케치)
+
+- 로봇은 행성 꼭대기에 있고, 걸으면 행성이 발밑에서 돕니다. 카메라는 등 뒤에서 따라갑니다.
+- 벌레는 웨이브마다 한쪽에서 떼로 몰려옵니다. WAVE 4부터 두 방향, WAVE 8부터 세 방향에서 오고, 웨이브가 오를수록 빠르고 촘촘해집니다.
+- 작은 벌레는 한 발, WAVE 3부터 섞여 오는 큰 벌레는 세기 4만큼 맞아야 죽습니다. 강한 탄(세기 4)은 세기가 남는 동안 여러 마리를 뚫고 지나갑니다.
+- 물리면 등 뒤 배터리가 한 칸 꺼집니다. 세 칸이 모두 꺼지면 끝나고, 웨이브를 정리할 때마다 한 칸이 다시 찹니다.
+- 탄은 행성 곡면을 따라 납니다. 행성 반지름이 70 m로 작아서, 직선으로 쏘면 화면에 보이는 적에게 닿기 전에 땅에 박히기 때문입니다.
+
+| 입력 | 동작 |
+| --- | --- |
+| W S · ↑ ↓ | 전진, 후진 |
+| A D · ← → | 방향 전환. 레이저는 정면 좌우 40° 안에서만 꺾이므로 몸을 돌려야 합니다 |
+| 마우스 | 조준. 커서 근처의 벌레에 조준이 붙습니다 |
+| 클릭 · Space | 레이저. 2초 누르면 중간, 3초 넘게 누르고 떼면 강한 탄 |
+| Esc · P | 일시정지 |
+| 터치 | 화면 왼쪽 절반을 끌어 이동과 방향 전환, 오른쪽 절반을 눌러 레이저(앞쪽의 가까운 벌레를 자동 조준) |
+
+웨이브 구성, 벌레 속도, 이동 속도 같은 수치는 `js/single.js` 위쪽 상수와 `nextWave()`에 있습니다.
+
+### 구조
+
+| 파일 | 내용 |
+| --- | --- |
+| `index.html` | 화면 구조와 스타일. 한국어 문구가 여기 들어 있습니다 |
+| `js/main.js` | 메뉴와 화면 전환(`#single`, `#simulation`, `#options`), Simulation, Setting, 렌더러 하나를 화면끼리 나눠 씀 |
+| `js/single.js` | Single 게임. 행성, 벌레, 웨이브, 조준, 카메라, HUD |
+| `js/i18n.js` | 영어 문구와 스크립트가 만드는 문구 |
+| `js/bitrun-character.js` | 캐릭터 런타임(아래 API). 게임과 예제가 같이 씁니다 |
+
+주소 끝에 `?debug`를 붙이면 콘솔에서 `window.__bitrun`으로 게임 상태를 볼 수 있습니다.
+
+### 실행과 배포
+
+- 내 컴퓨터: 이 폴더에서 `python3 -m http.server 8000`을 실행하고 `http://localhost:8000/`을 엽니다. 파일을 더블클릭해서(`file://`) 열면 모듈과 GLB를 불러오지 못합니다.
+- GitHub Pages: 저장소 **Settings → Pages → Build and deployment**에서 Source를 **Deploy from a branch**로, 브랜치와 폴더를 `/ (root)`로 고르면 `https://<계정>.github.io/<저장소>/`에서 열립니다. 모든 경로가 상대 경로라서 따로 고칠 것은 없습니다. `.nojekyll`은 Pages가 파일을 가공하지 않고 그대로 내보내게 합니다.
+- Three.js 0.170.0은 jsDelivr CDN에서 불러옵니다. 인터넷 연결이 필요합니다.
+
+## 에셋 파일
 
 | 파일 | 내용 |
 | --- | --- |
 | `bitrun_LOD0.glb` | 20,080 삼각형 · 0.90 MB · 근접, 메뉴, 컷신 |
 | `bitrun_LOD1.glb` | 7,007 삼각형 · 0.41 MB · 플레이 기본 |
 | `bitrun_LOD2.glb` | 4,147 삼각형 · 0.28 MB · 원거리, 다수의 적 |
-| `bitrun-character.mjs` | Three.js 런타임. 보행, 레이저, 모아 쏘기, 색 바꾸기, 표정, 체력, 히트박스 |
+| `js/bitrun-character.js` | Three.js 런타임. 보행, 레이저, 모아 쏘기, 색 바꾸기, 표정, 체력, 히트박스 |
 | `example.html` | 최소 예제. W A S D 이동, 마우스 조준, 클릭 발사(길게 누르면 모아 쏘기) |
 | `build/` | 원본 `model.json`에서 GLB를 다시 만드는 스크립트 |
 
@@ -23,7 +70,7 @@ glTF 검사기(Khronos glTF-Validator) 결과는 세 파일 모두 오류 0, 경
 ```js
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createBitrunCharacter } from './bitrun-character.mjs';
+import { createBitrunCharacter } from './js/bitrun-character.js';
 
 const gltf = await new GLTFLoader().loadAsync('bitrun_LOD1.glb');
 const bot = createBitrunCharacter(THREE, gltf, { scale: 10, strideGain: 6 });
@@ -150,6 +197,7 @@ Three.js에서는 런타임 모듈이 보행·발사·피격을 직접 계산하
 | `setCamSpeed(left, right)` | 좌우 캠 속도를 초당 회전수로 직접 지정 |
 | `aim(yaw, pitch)` / `aimAt(point)` | 수평 정면 기준 각도(rad, 왼쪽과 위가 +) 또는 월드 좌표 조준 |
 | `setTrigger(down)` | 누름/뗌. 뗄 때 누른 시간에 맞는 탄을 쏘고 그 탄을 돌려줌 |
+| `cancelCharge()` | 모으던 레이저를 쏘지 않고 취소. 일시정지나 사망 때 씀 |
 | `fire(level)` | 바로 발사. 0 보통, 1 중간, 2 강함 |
 | `bolts` | 날아가는 탄 목록. 각 탄에 `position`, `previous`, `direction`, `power`, `kind`, `hit(point)` |
 | `laserRay()` | 다음 탄이 나갈 `{ origin, direction, inCone }` |
