@@ -1,0 +1,13 @@
+{
+  "name": "bitrun-game-asset-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs ../../bitrun-threejs/model.json ..",
+    "validate": "node validate.mjs ../bitrun_LOD0.glb ../bitrun_LOD1.glb ../bitrun_LOD2.glb"
+  },
+  "dependencies": {
+    "meshoptimizer": "1.3.0",
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

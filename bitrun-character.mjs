@@ -1,0 +1,291 @@
+// Bitrun TPS character runtime for Three.js (tested with three@0.170.0).
+// Drives the rig in bitrun_LOD*.glb without a physics engine: the cam, slot and
+// stance geometry are solved in closed form from the values stored in the GLB.
+// The weapon is the micro:bit itself: laser bolts leave the 5x5 LED matrix and fly like missiles.
+//
+//   const gltf = await new GLTFLoader().loadAsync('bitrun_LOD1.glb');
+//   const bot = createBitrunCharacter(THREE, gltf, { scale: 10 });
+//   scene.add(bot.root);
+//   bot.setDrive(1, 0);            // forward, turn  (-1..1)
+//   bot.aimAt(targetWorldPoint);   // steers the shot inside its cone
+//   bot.setTrigger(true);          // key down: starts gathering the laser on the LEDs
+//   bot.setTrigger(false);         // key up: tap = normal bolt, 2 s = medium, 3 s or more = strong
+//   const move = bot.update(dt);   // call every frame; walks the robot and flies the bolts
+//   for (const b of bot.bolts) { /* test the segment b.previous -> b.position, then b.hit(point) */ }
+
+export const FACE_NAMES = ['HAPPY', 'ANGRY', 'SAD', 'SURPRISED', 'TARGET', 'HEART', 'SKULL', 'ASLEEP', 'YES', 'NO'];
+const TAU = Math.PI * 2, RAD = Math.PI / 180, FULL = ['11111', '11111', '11111', '11111', '11111'], MUZZLE = ['00000', '01110', '01110', '01110', '00000'];
+// charge meter order on the LEDs: the outer ring first (16 LEDs), then the inner ring, the centre last
+const SPIRAL = [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [4, 1], [4, 0], [3, 0], [2, 0], [1, 0], [1, 1], [1, 2], [1, 3], [2, 3], [3, 3], [3, 2], [3, 1], [2, 1], [2, 2]];
+
+export function createBitrunCharacter(THREE, gltf, options = {}) {
+  const { scale = 10, maxRevPerSec = 3, strideGain = 1, rootMotion = true, ledColor = 0xff3038, boltSpeed = 26, boltRange = 60, fireInterval = 0.22, chargeMid = 2, chargeFull = 3, chargeLight = true, projectileParent = null } = options; // ledColor: the micro:bit LED red
+  const root = gltf.scene.getObjectByName('Bitrun') || gltf.scene;
+  const meta = root.userData, gait = meta.gait, laser = meta.laser;
+  root.scale.setScalar(scale);
+  const node = name => root.getObjectByName(name);
+  const chassis = node('chassis'), camL = node('cam_L'), camR = node('cam_R'), laserSocket = node(laser.socket);
+  const legs = ['leg_L_0', 'leg_L_1', 'leg_R_0', 'leg_R_1'].map(name => { const o = node(name); return { o, sign: o.userData.phaseSign, left: o.userData.cam === 'cam_L', x: o.position.x }; });
+
+  // ---- mechanism (millimetres, as measured from the CAD) ----
+  const ECC = gait.eccentricityMm, PIN = gait.guidePinYZMm, TRACK = gait.trackMm, N = gait.samples, STRIDE = gait.strideMmPerRev;
+  const lerpTable = (arr, psi) => { const u = ((psi / TAU) % 1 + 1) % 1 * N, i = Math.floor(u) % N, f = u - Math.floor(u); return arr[i] * (1 - f) + arr[(i + 1) % N] * f; };
+  const advance = psi => { const u = psi / TAU, k = Math.floor(u), f = (u - k) * N, i = Math.min(N - 1, Math.floor(f)), a0 = gait.advanceMm[i], a1 = i + 1 < N ? gait.advanceMm[i + 1] : STRIDE; return k * STRIDE + a0 + (a1 - a0) * (f - i); };
+  function legPose(sign, psi) { const cy = -sign * ECC * Math.sin(psi), cz = sign * ECC * Math.cos(psi); return { cy, cz, phi: Math.atan2(PIN[1] - cz, PIN[0] - cy) }; }
+
+  // ---- materials the game changes at run time ----
+  const materials = new Map();
+  root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; materials.set(o.material.name, o.material); } });
+  const ledMat = materials.get('M_LED'), bodyMat = materials.get('M_Body');
+  const colorSlots = {}; for (const [slot, name] of Object.entries(meta.colorSlots)) colorSlots[slot] = materials.get(name); // body, leg_L_0, leg_L_1, leg_R_0, leg_R_1
+  const ledData = new Uint8Array(8 * 8 * 4), ledTex = new THREE.DataTexture(ledData, 8, 8, THREE.RGBAFormat);
+  ledTex.magFilter = ledTex.minFilter = THREE.NearestFilter; ledTex.generateMipmaps = false; ledTex.flipY = false; ledTex.colorSpace = THREE.SRGBColorSpace;
+  ledMat.emissiveMap = ledTex; ledMat.emissive.set(ledColor); ledMat.emissiveIntensity = 1.6; ledMat.needsUpdate = true;
+  const batteries = [1, 2, 3].map(i => { const o = node('battery_' + i); o.material = o.material.clone(); o.material.name = 'M_Battery_' + i; o.material.vertexColors = false; return o; });
+
+  const state = {
+    psiL: gait.restCamAngleRad, psiR: gait.restCamAngleRad, revL: 0, revR: 0, tgtL: 0, tgtR: 0,
+    aimMode: 'local', aimYaw: 0, aimPitch: 0, aimPoint: new THREE.Vector3(), yaw: 0, pitch: 0, aimInCone: true,
+    trigger: false, hold: 0, charge: 0, level: 0, cooldown: 0, flash: 0, flashLevel: 0,
+    joltPitch: 0, joltVel: 0, joltRoll: 0, time: 0, health: 3, face: 'HAPPY', faceRows: meta.faces.HAPPY, dead: false, clip: null
+  };
+  const cone = { yaw: laser.coneYawDeg * RAD, down: laser.conePitchDeg[0] * RAD, up: laser.conePitchDeg[1] * RAD, slew: 14 };
+  const qPitch = new THREE.Quaternion(), qRoll = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpM = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+
+  // ---- baked clips (Death, and the rest for engines without this runtime) ----
+  const mixer = new THREE.AnimationMixer(root), actions = {};
+  for (const clip of gltf.animations) { const a = mixer.clipAction(clip); a.clampWhenFinished = true; actions[clip.name] = a; }
+
+  // ---- laser bolts: short slices of light shaped like the LED matrix, launched like shots from a laser gun ----
+  function barsGeometry(cols, rows, len) { // one little bar per LED, merged into one mesh
+    const pos = [], idx = [], bar = new THREE.BoxGeometry(laser.ledSizeMm[0] / 1000, laser.ledSizeMm[1] / 1000, len), bp = bar.attributes.position, bi = bar.index;
+    for (const y of rows) for (const x of cols) {
+      const base = pos.length / 3;
+      for (let i = 0; i < bp.count; i++) pos.push(bp.getX(i) + x / 1000, bp.getY(i) + y / 1000, bp.getZ(i) - len / 2);
+      for (let i = 0; i < bi.count; i++) idx.push(bi.getX(i) + base);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.userData.len = len; return g;
+  }
+  const COLS = laser.ledColumnsMm, ROWS = laser.ledRowsMm;
+  const SHOTS = [ // sizes in metres at real scale; speed and size are multipliers
+    { name: 'normal', geo: barsGeometry(COLS.slice(1, 4), ROWS.slice(1, 4), 0.05), size: 1, speed: 1, power: 1, trail: [0.011, 0.035], flare: 0.05, recoil: 0.55, flash: 1 },
+    { name: 'medium', geo: barsGeometry(COLS, ROWS, 0.06), size: 1.15, speed: 1.15, power: 2, trail: [0.019, 0.045], flare: 0.075, recoil: 1.3, flash: 1.3 },
+    { name: 'strong', geo: barsGeometry(COLS, ROWS, 0.075), size: 1.9, speed: 1.35, power: 4, trail: [0.019, 0.06], flare: 0.095, recoil: 2.8, flash: 1.8 }
+  ];
+  // soft flare: a round glow with a faint horizontal streak, tinted with the LED colour
+  function flareTexture() {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+    let grad = g.createRadialGradient(64, 64, 0, 64, 64, 64); grad.addColorStop(0, 'rgba(255,255,255,0.85)'); grad.addColorStop(0.22, 'rgba(255,255,255,0.32)'); grad.addColorStop(0.55, 'rgba(255,255,255,0.08)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+    g.save(); g.translate(64, 64); g.scale(1, 0.05); grad = g.createRadialGradient(0, 0, 0, 0, 0, 64); grad.addColorStop(0, 'rgba(255,255,255,0.5)'); grad.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = grad; g.beginPath(); g.arc(0, 0, 64, 0, TAU); g.fill(); g.restore();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  const flareMap = flareTexture(), flareMat = opacity => new THREE.SpriteMaterial({ map: flareMap, color: ledColor, transparent: true, opacity, depthWrite: false, toneMapped: false });
+  const boltMat = new THREE.MeshBasicMaterial({ color: ledColor, toneMapped: false });
+  const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ledColor).lerp(new THREE.Color(0xffffff), 0.6), toneMapped: false });
+  const trailMat = new THREE.MeshBasicMaterial({ color: ledColor, transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+  const boltFlareMats = [flareMat(0.42), flareMat(0.5), flareMat(0.6)], tinted = [boltMat, trailMat, ...boltFlareMats];
+  const trailGeo = new THREE.CylinderGeometry(0.5, 0, 1, 8, 1, true); trailGeo.rotateX(Math.PI / 2); trailGeo.translate(0, 0, -0.5); // a tail that tapers to a point behind the bolt
+  const sphereGeo = new THREE.SphereGeometry(1, 14, 10), bolts = [], sparks = [];
+  function spawnBolt(shot, level) {
+    const parent = projectileParent || root.parent; if (!parent) return null; // bolts fly in world space, beside the robot in the scene
+    const kind = SHOTS[level], len = kind.geo.userData.len, object = new THREE.Group(), head = new THREE.Mesh(kind.geo, boltMat), trail = new THREE.Mesh(trailGeo, trailMat);
+    object.name = 'laser_bolt_' + kind.name; trail.position.z = -len; trail.scale.set(kind.trail[0], kind.trail[0], 0.0001); object.add(head, trail);
+    if (level === 2) { const core = new THREE.Mesh(sphereGeo, coreMat); core.scale.set(0.0085, 0.0085, 0.02); core.position.z = -0.012; object.add(core); }
+    if (flareMap) { const flare = new THREE.Sprite(boltFlareMats[level]); flare.scale.setScalar(kind.flare); flare.position.z = -len * 0.3; object.add(flare); }
+    object.traverse(o => { o.frustumCulled = false; });
+    tmp.crossVectors(UP, shot.direction); if (tmp.lengthSq() < 1e-6) tmp.set(1, 0, 0); tmp.normalize(); tmp2.crossVectors(shot.direction, tmp);
+    object.quaternion.setFromRotationMatrix(tmpM.makeBasis(tmp, tmp2, shot.direction)); object.scale.setScalar(scale * kind.size);
+    object.position.copy(shot.origin).addScaledVector(shot.direction, len * scale * kind.size); parent.add(object);
+    const top = boltSpeed * kind.speed, bolt = { object, trail, position: object.position, previous: object.position.clone(), direction: shot.direction.clone(), level, kind: kind.name, power: kind.power, top, speed: top * 0.55, age: 0, life: boltRange / top, alive: true, inCone: shot.inCone,
+      hit(point) { if (!bolt.alive) return; if (point) object.position.copy(point); bolt.alive = false; spark(object.position, kind.size); } };
+    bolts.push(bolt); return bolt;
+  }
+  function spark(at, size) { // small flash where a bolt ends
+    const parent = projectileParent || root.parent; if (!parent) return;
+    const m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: boltMat.color, transparent: true, depthWrite: false, toneMapped: false })); m.position.copy(at); parent.add(m); sparks.push({ m, age: 0, size: 0.014 * scale * size });
+  }
+  function updateBolts(dt) {
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const b = bolts[i];
+      if (b.alive) {
+        b.age += dt; b.speed = b.top * (0.55 + 0.45 * Math.min(1, b.age / 0.15)); // leaves a little slower, then kicks up to full speed
+        b.previous.copy(b.position); b.position.addScaledVector(b.direction, b.speed * dt);
+        b.trail.scale.z = SHOTS[b.level].trail[1] * Math.min(1, b.age / 0.12);
+        if (b.age >= b.life) b.alive = false;
+      }
+      if (!b.alive) { b.object.removeFromParent(); bolts.splice(i, 1); }
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i]; s.age += dt; const k = s.age / 0.16; s.m.scale.setScalar(s.size * (1 + 5 * k)); s.m.material.opacity = Math.max(0, 1 - k); if (k >= 1) { s.m.removeFromParent(); s.m.material.dispose(); sparks.splice(i, 1); } }
+  }
+  // gathering effect on the LED face: a small ball of light, its flare and (optionally) a red light on the robot's own parts
+  const orb = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: ledColor, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false })); orb.position.z = 0.005; orb.visible = false; laserSocket.add(orb);
+  const faceFlare = flareMap ? new THREE.Sprite(flareMat(0)) : null; if (faceFlare) { faceFlare.position.z = 0.006; faceFlare.visible = false; laserSocket.add(faceFlare); tinted.push(faceFlare.material); }
+  const glow = chargeLight ? new THREE.PointLight(ledColor, 0, 0.4 * scale, 2) : null; if (glow) { glow.position.z = 0.02; laserSocket.add(glow); }
+  tinted.push(orb.material);
+
+  function drawFace(rows) {
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const o = (r * 8 + c) * 4, on = rows[r][c] === '1' ? 255 : 0; ledData[o] = ledData[o + 1] = ledData[o + 2] = on; ledData[o + 3] = 255; }
+    ledTex.needsUpdate = true;
+  }
+  function setFace(face) {
+    const rows = typeof face === 'string' ? meta.faces[face] : face; if (!rows) return;
+    state.face = typeof face === 'string' ? face : 'CUSTOM'; state.faceRows = rows;
+    if (ledKey === 'face') drawFace(rows);
+  }
+  function setHealth(cells) {
+    state.health = Math.max(0, Math.min(3, cells));
+    batteries.forEach((b, i) => { // battery_1 is the top cell and drains first
+      const fill = Math.max(0, Math.min(1, state.health - (2 - i)));
+      b.material.color.setRGB(0.1 + 0.9 * fill, 0.1 + 0.9 * fill, 0.1 + 0.9 * fill);
+      b.material.emissive.copy(bodyMat.color).multiplyScalar(0.55 * fill); b.userData.fill = fill;
+    });
+  }
+  // colour customising: part is 'body', one of the four leg slots, 'legs' (all four) or 'all'
+  function setColor(part, hex) {
+    const slots = part === 'all' ? Object.keys(colorSlots) : part === 'legs' ? Object.keys(colorSlots).filter(k => k !== 'body') : [part];
+    for (const k of slots) if (colorSlots[k]) colorSlots[k].color.set(hex);
+    setHealth(state.health); // the battery cells glow in the body colour
+  }
+  function setColors(map) { for (const [part, hex] of Object.entries(map)) if (colorSlots[part]) colorSlots[part].color.set(hex); setHealth(state.health); }
+  function getColors() { const out = {}; for (const [k, m] of Object.entries(colorSlots)) out[k] = '#' + m.color.getHexString(); return out; }
+  function setTeamColor(hex) { setColor('all', hex); }
+  function setLedColor(hex) { ledMat.emissive.set(hex); for (const m of tinted) m.color.set(hex); coreMat.color.set(hex).lerp(new THREE.Color(0xffffff), 0.6); if (glow) glow.color.set(hex); }
+  function setDrive(forward, turn = 0) { // differential drive: turn > 0 steers left
+    const l = Math.max(-1, Math.min(1, forward - turn)), r = Math.max(-1, Math.min(1, forward + turn));
+    state.tgtL = l * maxRevPerSec; state.tgtR = r * maxRevPerSec;
+  }
+  function setCamSpeed(revLeft, revRight = revLeft) { state.tgtL = revLeft; state.tgtR = revRight; }
+
+  // ---- aiming: angles are relative to the robot's level forward axis; yaw > 0 is left, pitch > 0 is up ----
+  function aim(yaw, pitch) { state.aimMode = 'local'; state.aimYaw = yaw; state.aimPitch = pitch; }
+  function aimAt(worldPoint) { state.aimMode = 'world'; state.aimPoint.copy(worldPoint); }
+  function emitterLocal(out) { root.updateWorldMatrix(true, true); laserSocket.getWorldPosition(out); return root.worldToLocal(out); } // LED matrix centre in root space
+  function steer(dt) {
+    let ty = state.aimYaw, tp = state.aimPitch;
+    if (state.aimMode === 'world') {
+      emitterLocal(tmp); tmp2.copy(state.aimPoint); root.worldToLocal(tmp2).sub(tmp);
+      ty = Math.atan2(tmp2.x, tmp2.z); tp = Math.atan2(tmp2.y, Math.hypot(tmp2.x, tmp2.z));
+    }
+    const cy = Math.max(-cone.yaw, Math.min(cone.yaw, ty)), cp = Math.max(cone.down, Math.min(cone.up, tp));
+    state.aimInCone = Math.abs(cy - ty) < 1e-4 && Math.abs(cp - tp) < 1e-4; // false: the body has to turn before a shot can reach the target
+    const step = cone.slew * dt; state.yaw += Math.max(-step, Math.min(step, cy - state.yaw)); state.pitch += Math.max(-step, Math.min(step, cp - state.pitch));
+  }
+  const localDir = out => out.set(Math.sin(state.yaw) * Math.cos(state.pitch), Math.sin(state.pitch), Math.cos(state.yaw) * Math.cos(state.pitch));
+  function laserRay() { // where the next bolt will leave and which way, in world space
+    const origin = new THREE.Vector3(), direction = new THREE.Vector3();
+    root.updateWorldMatrix(true, true); laserSocket.getWorldPosition(origin);
+    localDir(direction).applyQuaternion(root.getWorldQuaternion(tmpQ)).normalize();
+    return { origin, direction, inCone: state.aimInCone };
+  }
+  // ---- trigger: tap = normal bolt; held chargeMid s = medium; held chargeFull s or more = strong, kept until release ----
+  const levelNow = () => state.hold >= chargeFull ? 2 : state.hold >= chargeMid ? 1 : 0;
+  function shoot(level) {
+    if (state.dead || state.clip || (level === 0 && state.cooldown > 0)) return null;
+    const kind = SHOTS[level]; steer(1); state.cooldown = fireInterval; state.flash = kind.flash; state.flashLevel = level; state.joltVel -= kind.recoil;
+    return spawnBolt(laserRay(), level);
+  }
+  function setTrigger(down) { // returns the bolt on release (null on press, while cooling down or dead)
+    if (down) { if (!state.trigger && !state.dead && !state.clip) { state.trigger = true; state.hold = 0; } return null; }
+    if (!state.trigger) return null;
+    const level = levelNow(); state.trigger = false; state.hold = 0; state.charge = 0; state.level = 0;
+    return shoot(level);
+  }
+  function fire(level = 0) { return shoot(level); } // immediate shot: 0 normal, 1 medium, 2 strong
+  function hit(strength = 1) { state.joltVel -= 2.4 * strength; state.joltRoll = 0.06 * strength * (Math.random() < 0.5 ? -1 : 1); }
+  function play(name, { loop = false, fade = 0.12 } = {}) {
+    const a = actions[name]; if (!a) return null;
+    if (state.clip && state.clip !== a) state.clip.fadeOut(fade);
+    a.reset(); a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); a.fadeIn(fade).play(); state.clip = a; return a;
+  }
+  function stopClip() { if (state.clip) { state.clip.stop(); state.clip = null; } }
+  function die() { if (state.dead) return; state.dead = true; state.trigger = false; state.hold = state.charge = state.flash = 0; state.tgtL = state.tgtR = 0; play('Death'); setFace('SKULL'); }
+  function revive() { state.dead = false; stopClip(); state.joltPitch = state.joltVel = 0; setFace('HAPPY'); setHealth(3); }
+
+  // shaft height one side needs so that its lower plate just touches the floor at the given body pitch
+  function sideHeight(psi, pitch) {
+    const c = Math.cos(pitch), s = Math.sin(pitch); let min = Infinity;
+    for (let k = 0; k < 2; k++) {
+      const q = legPose(gait.legPhaseSigns[k], psi), cp = Math.cos(q.phi), sp = Math.sin(q.phi), hull = gait.footHullMm[k];
+      for (let i = 0; i < hull.length; i++) { const y = hull[i][0], z = hull[i][1], w = (q.cy + y * cp - z * sp) * c - (q.cz + y * sp + z * cp) * s; if (w < min) min = w; }
+    }
+    return -min;
+  }
+  function applyPose() {
+    const shake = state.charge * state.charge * (state.level === 2 ? 1.6 : 1); // the body trembles a little while the laser gathers
+    const pitch = (lerpTable(gait.pitchRad, state.psiL) + lerpTable(gait.pitchRad, state.psiR)) / 2 + state.joltPitch + 0.0035 * shake * Math.sin(state.time * 53);
+    const hL = sideHeight(state.psiL, pitch), hR = sideHeight(state.psiR, pitch); // both sides stay on the floor whatever their phases
+    chassis.position.set(0, (hL + hR) / 2000, 0);
+    qPitch.setFromAxisAngle(X, pitch); qRoll.setFromAxisAngle(Z, Math.atan2(hL - hR, TRACK) + state.joltRoll + 0.004 * shake * Math.sin(state.time * 67)); chassis.quaternion.copy(qRoll).multiply(qPitch);
+    camL.rotation.x = state.psiL; camR.rotation.x = state.psiR;
+    for (const l of legs) { const p = legPose(l.sign, l.left ? state.psiL : state.psiR); l.o.position.set(l.x, p.cy / 1000, p.cz / 1000); l.o.rotation.x = p.phi; }
+  }
+  let ledKey = 'face';
+  function applyLaserFx(dt) { // LED meter, muzzle flash, gathering ball and flare
+    state.cooldown = Math.max(0, state.cooldown - dt); state.flash = Math.max(0, state.flash - dt * 7);
+    if (state.trigger) state.hold = Math.min(chargeFull + 0.001, state.hold + dt);
+    state.charge = state.trigger ? Math.min(1, state.hold / chargeFull) : 0; state.level = state.trigger ? levelNow() : 0;
+    const gathering = state.trigger && state.hold > 0.18, full = state.level === 2, pulse = 0.5 + 0.5 * Math.sin(state.time * (full ? 15 : 9));
+    // LEDs: flash after a shot, else the charge meter (outer ring by chargeMid, everything by chargeFull), else the face
+    let key = 'face', rows = state.faceRows;
+    if (state.flash > 0.3) { key = 'flash' + state.flashLevel; rows = state.flashLevel ? FULL : MUZZLE; }
+    else if (gathering) {
+      const n = state.hold < chargeMid ? Math.floor(state.hold / chargeMid * 16) : 16 + Math.floor(Math.min(1, (state.hold - chargeMid) / (chargeFull - chargeMid)) * 9);
+      key = 'charge' + n;
+      if (key !== ledKey) { const grid = [0, 1, 2, 3, 4].map(() => ['0', '0', '0', '0', '0']); for (let i = 0; i < n; i++) grid[SPIRAL[i][0]][SPIRAL[i][1]] = '1'; rows = grid.map(r => r.join('')); }
+    }
+    if (key !== ledKey) { ledKey = key; drawFace(rows); }
+    ledMat.emissiveIntensity = 1.6 + 2.6 * Math.min(1, state.flash) + (gathering ? 0.9 * state.charge + (full ? 1.3 * pulse : 0) : 0);
+    // gathering ball and flare on the LED face
+    const c = gathering ? state.charge : 0, f = Math.min(1, state.flash);
+    orb.visible = c > 0; if (orb.visible) orb.scale.setScalar((0.001 + 0.0032 * c) * (full ? 1 + 0.15 * pulse : 1)); // small enough to leave the LED meter readable
+    if (faceFlare) { faceFlare.visible = c > 0 || f > 0.02; faceFlare.scale.setScalar(0.02 + 0.07 * c + 0.05 * f + (full ? 0.012 * pulse : 0)); faceFlare.material.opacity = Math.min(0.62, 0.12 + 0.34 * c + 0.4 * f + (full ? 0.08 * pulse : 0)); }
+    if (glow) glow.intensity = 0.55 * c * c + (full ? 0.25 * pulse : 0) + 0.9 * f;
+  }
+
+  const move = { forward: 0, yaw: 0, speed: 0 };
+  function update(dt) {
+    dt = Math.min(dt, 0.05); state.time += dt;
+    if (state.health > 0 && state.health <= 1 && !state.dead) batteries[2].material.emissive.copy(bodyMat.color).multiplyScalar(0.25 + 0.45 * (0.5 + 0.5 * Math.sin(state.time * 9)));
+    move.forward = move.yaw = move.speed = 0;
+    applyLaserFx(dt); updateBolts(dt);
+    if (state.clip) { mixer.update(dt); return move; }
+    const k = Math.min(1, dt * 9); state.revL += (state.tgtL - state.revL) * k; state.revR += (state.tgtR - state.revR) * k;
+    const a0L = advance(state.psiL), a0R = advance(state.psiR);
+    state.psiL += state.revL * TAU * dt; state.psiR += state.revR * TAU * dt;
+    const dL = advance(state.psiL) - a0L, dR = advance(state.psiR) - a0R;
+    state.joltVel += (-90 * state.joltPitch - 11 * state.joltVel) * dt; state.joltPitch += state.joltVel * dt; state.joltRoll += -state.joltRoll * Math.min(1, dt * 6);
+    applyPose(); steer(dt);
+    move.forward = (dL + dR) / 2000 * scale * strideGain; move.yaw = (dR - dL) / TRACK * strideGain; move.speed = move.forward / dt;
+    if (rootMotion) { root.rotation.y += move.yaw; tmp.set(Math.sin(root.rotation.y), 0, Math.cos(root.rotation.y)); root.position.addScaledVector(tmp, move.forward); }
+    return move;
+  }
+
+  // ---- hit boxes and sockets ----
+  const hitboxes = [], sockets = {};
+  root.traverse(o => {
+    if (o.userData.hitbox) hitboxes.push({ name: o.name, node: o, half: new THREE.Vector3().fromArray(o.userData.hitbox.halfExtents), multiplier: o.userData.hitbox.multiplier, label: o.userData.hitbox.label });
+    if (o.userData.socket) sockets[o.name] = o;
+  });
+  const inv = new THREE.Matrix4(), ray = new THREE.Ray(), box = new THREE.Box3(), hitPoint = new THREE.Vector3();
+  function raycast(raycaster) { // nearest hit box along the ray: { name, multiplier, point, distance }
+    root.updateWorldMatrix(true, true); let best = null;
+    for (const h of hitboxes) {
+      inv.copy(h.node.matrixWorld).invert(); ray.copy(raycaster.ray).applyMatrix4(inv); box.min.copy(h.half).negate(); box.max.copy(h.half);
+      if (!ray.intersectBox(box, hitPoint)) continue;
+      const point = hitPoint.clone().applyMatrix4(h.node.matrixWorld), distance = point.distanceTo(raycaster.ray.origin);
+      if (!best || distance < best.distance) best = { name: h.name, multiplier: h.multiplier, label: h.label, point, distance };
+    }
+    return best;
+  }
+
+  setFace('HAPPY'); setHealth(3); applyPose();
+  return {
+    root, meta, state, cone, hitboxes, sockets, materials, colorSlots, batteries, mixer, actions, bolts, shots: SHOTS.map(k => ({ name: k.name, power: k.power })), nodes: { chassis, camL, camR, laser: laserSocket, legs: legs.map(l => l.o) },
+    update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, laserRay, hit, die, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,
+    dispose() { for (const b of bolts) b.object.removeFromParent(); bolts.length = 0; for (const s of sparks) s.m.removeFromParent(); sparks.length = 0; },
+    get strideMetres() { return STRIDE / 1000 * scale * strideGain; }
+  };
+}

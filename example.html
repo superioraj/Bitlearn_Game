@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>비트런 캐릭터 최소 예제</title>
+<style>html,body{margin:0;height:100%;background:#e9ece7;font:14px system-ui,sans-serif}canvas{display:block;width:100%;height:100%}p{position:fixed;left:12px;bottom:8px;margin:0;color:#334}</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<p>W A S D 이동 · 마우스로 조준 · 클릭 발사 · 2초 누르면 중간, 3초 넘게 누르고 떼면 강한 레이저 (이 폴더를 웹 서버로 연 뒤 실행하세요)</p>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createBitrunCharacter } from './bitrun-character.mjs';
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true });
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe9ece7);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x889088, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(-3, 6, 4); scene.add(sun);
+scene.add(new THREE.GridHelper(60, 60, 0x00807a, 0xc3cdc7));
+
+const gltf = await new GLTFLoader().loadAsync('./bitrun_LOD1.glb');
+// strideGain exaggerates the real 24.6 mm step so the robot covers ground at shooter speed
+const bot = createBitrunCharacter(THREE, gltf, { scale: 10, strideGain: 6 });
+scene.add(bot.root);
+
+const keys = new Set(), aimPoint = new THREE.Vector3(0, 0.72, 10), pointer = new THREE.Vector2(), ray = new THREE.Raycaster();
+const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.72); // aim at the height of the LED matrix
+addEventListener('keydown', e => keys.add(e.code)); addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('pointermove', e => pointer.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2));
+// tap = one bolt from the LED matrix; hold to gather the laser, release to fire it. Hit-test bot.bolts in a real game.
+addEventListener('pointerdown', () => bot.setTrigger(true)); addEventListener('pointerup', () => bot.setTrigger(false));
+bot.setColors({ leg_L_1: '#F08A24', leg_R_1: '#F08A24' }); // colour slots: body, leg_L_0, leg_L_1, leg_R_0, leg_R_1
+
+const clock = new THREE.Clock(), back = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (renderer.domElement.width !== innerWidth * devicePixelRatio) { renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+  bot.setDrive((keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0), (keys.has('KeyA') ? 1 : 0) - (keys.has('KeyD') ? 1 : 0));
+  ray.setFromCamera(pointer, camera); if (ray.ray.intersectPlane(aimPlane, aimPoint)) bot.aimAt(aimPoint);
+  bot.update(dt); // walks, turns and moves bot.root
+  // third-person camera: behind and above, looking over the robot
+  back.set(-Math.sin(bot.root.rotation.y), 0, -Math.cos(bot.root.rotation.y));
+  camera.position.lerp(bot.root.position.clone().addScaledVector(back, 6).add(new THREE.Vector3(0, 3.4, 0)), Math.min(1, dt * 5));
+  camera.lookAt(bot.root.position.x - back.x * 3, 1, bot.root.position.z - back.z * 3);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
