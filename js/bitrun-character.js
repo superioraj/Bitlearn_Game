@@ -48,7 +48,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     psiL: gait.restCamAngleRad, psiR: gait.restCamAngleRad, revL: 0, revR: 0, tgtL: 0, tgtR: 0,
     aimMode: 'local', aimYaw: 0, aimPitch: 0, aimPoint: new THREE.Vector3(), yaw: 0, pitch: 0, aimInCone: true,
     trigger: false, hold: 0, charge: 0, level: 0, cooldown: 0, flash: 0, flashLevel: 0,
-    joltPitch: 0, joltVel: 0, joltRoll: 0, time: 0, health: 3, face: 'HAPPY', faceRows: meta.faces.HAPPY, dead: false, clip: null
+    joltPitch: 0, joltVel: 0, joltRoll: 0, time: 0, health: 3, face: 'HAPPY', faceRows: meta.faces.HAPPY, dead: false, broken: false, clip: null
   };
   const cone = { yaw: laser.coneYawDeg * RAD, down: laser.conePitchDeg[0] * RAD, up: laser.conePitchDeg[1] * RAD, slew: 14 };
   const qPitch = new THREE.Quaternion(), qRoll = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -204,7 +204,73 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   }
   function stopClip() { if (state.clip) { state.clip.stop(); state.clip = null; } }
   function die() { if (state.dead) return; state.dead = true; state.trigger = false; state.hold = state.charge = state.flash = 0; state.tgtL = state.tgtR = 0; play('Death'); setFace('SKULL'); }
-  function revive() { state.dead = false; stopClip(); state.joltPitch = state.joltVel = 0; setFace('HAPPY'); setHealth(3); }
+  function revive() { if (state.broken) mend(); state.dead = false; stopClip(); state.joltPitch = state.joltVel = 0; setFace('HAPPY'); setHealth(3); }
+
+  // ---- breaking apart: leg plates, cam stacks and batteries fly off and the body drops. Each piece is a box that falls,
+  //      bounces and is tipped towards lying flat, all in the robot's own space (so it looks the same at any scale). revive() puts everything back. ----
+  const wreck = [], tmpQ2 = new THREE.Quaternion(), rnd = (a, b) => a + Math.random() * (b - a), GRAVITY = 1.6, TIP = 0.15, AXES = [X, UP, Z];
+  function boxOf(node) { // bounds of a node's meshes in the node's own frame
+    const box = new THREE.Box3(), part = new THREE.Box3(), inv = new THREE.Matrix4().copy(node.matrixWorld).invert(), m = new THREE.Matrix4();
+    node.traverse(o => { if (!o.isMesh || !o.visible) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); box.union(part.copy(o.geometry.boundingBox).applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld))); });
+    return box;
+  }
+  function launch(node, speed, lift, spin, temp = false) {
+    const home = { parent: node.parent, position: node.position.clone(), quaternion: node.quaternion.clone() };
+    if (node.parent !== root) root.attach(node); // same place, but now it moves in the root's space
+    node.updateWorldMatrix(true, true);
+    const box = boxOf(node), mid = box.getCenter(new THREE.Vector3()), half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5), c = mid.clone().applyQuaternion(node.quaternion).add(node.position);
+    const out = new THREE.Vector3(c.x + rnd(-0.01, 0.01), 0, c.z + rnd(-0.01, 0.01)); if (out.lengthSq() < 1e-8) out.set(1, 0, 0); out.normalize().multiplyScalar(speed).setY(lift);
+    wreck.push({ node, home, temp, mid, half, thin: half.x <= half.y && half.x <= half.z ? 0 : half.y <= half.z ? 1 : 2, c, v: out, w: new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize().multiplyScalar(spin), rest: 0, asleep: false });
+  }
+  function shatter() {
+    if (state.broken) return;
+    stopClip(); state.dead = true; state.broken = true; state.trigger = false; state.hold = state.charge = state.flash = 0; state.tgtL = state.tgtR = state.revL = state.revR = 0; state.joltPitch = state.joltVel = state.joltRoll = 0;
+    setFace(['00000', '00000', '00000', '00000', '00000']); applyPose(); root.updateWorldMatrix(true, true);
+    for (const l of legs) launch(l.o, rnd(0.14, 0.3), rnd(0.42, 0.66), rnd(5, 10));
+    for (const cam of [camL, camR]) launch(cam, rnd(0.18, 0.34), rnd(0.32, 0.52), rnd(6, 12));
+    for (const b of batteries) launch(b, rnd(0.06, 0.22), rnd(0.55, 0.8), rnd(6, 12));
+    launch(chassis, rnd(0.02, 0.06), 0.3, rnd(1.5, 3)); // last, so its bounds no longer hold the pieces that left
+    const skins = [...materials.values()].filter(m => /^M_(Body|Leg)/.test(m.name)); // splinters in the robot's own colours
+    for (let i = 0; i < 14 && skins.length; i++) {
+      const size = rnd(0.004, 0.009), m = new THREE.Mesh(new THREE.BoxGeometry(size, size * rnd(0.3, 1), size * rnd(0.5, 1.4)), skins[i % skins.length]);
+      m.position.set(rnd(-0.06, 0.06), chassis.position.y + rnd(-0.012, 0.02), rnd(-0.03, 0.03)); m.castShadow = true; if (layer) m.layers.set(layer); root.add(m);
+      launch(m, rnd(0.18, 0.55), rnd(0.35, 0.85), rnd(10, 22), true);
+    }
+    spark(chassis.getWorldPosition(tmp), 2.4);
+  }
+  function mend() {
+    for (const p of wreck) {
+      if (p.temp) { p.node.removeFromParent(); p.node.geometry.dispose(); continue; }
+      p.home.parent.add(p.node); p.node.position.copy(p.home.position); p.node.quaternion.copy(p.home.quaternion);
+    }
+    wreck.length = 0; state.broken = false; applyPose();
+  }
+  // how far a piece's box reaches above its centre when turned by q. Leaving out the thinnest side (skip) gives the height a piece "wants" to lose:
+  // it is lowest when the piece lies flat, so following it down tips every piece over instead of leaving it balanced on an edge.
+  function reach(p, q, skip) { let h = 0; for (let i = 0; i < 3; i++) if (i !== skip) h += Math.abs(tmp2.copy(AXES[i]).applyQuaternion(q).y) * p.half.getComponent(i); return h; }
+  function stepWreck(dt) {
+    for (const p of wreck) {
+      if (p.asleep) continue;
+      const q = p.node.quaternion, spin = p.w.length();
+      p.v.y -= GRAVITY * dt; p.c.addScaledVector(p.v, dt);
+      if (spin > 1e-5) q.premultiply(tmpQ.setFromAxisAngle(tmp.copy(p.w).divideScalar(spin), spin * dt)).normalize();
+      const floor = reach(p, q, -1);
+      if (p.c.y <= floor) {
+        p.c.y = floor; if (p.v.y < 0) p.v.y = p.v.y < -0.12 ? -p.v.y * 0.32 : 0;       // bounce, then stay down
+        const drag = Math.max(0, 1 - 6 * dt); p.v.x *= drag; p.v.z *= drag; p.w.multiplyScalar(drag);
+        const size = p.half.x + p.half.y + p.half.z || 1, here = reach(p, q, p.thin); let settled = true;
+        for (const axis of [X, Z]) { // tip about each level axis, towards whichever side is lower
+          const a = reach(p, tmpQ2.setFromAxisAngle(axis, TIP).multiply(q), p.thin), b = reach(p, tmpQ2.setFromAxisAngle(axis, -TIP).multiply(q), p.thin);
+          let slope = (a - b) / (2 * TIP) / size;
+          if (a < here - 1e-6 && b < here - 1e-6) slope = (p.w.dot(axis) >= 0 ? -1 : 1) * (here - Math.min(a, b)) / TIP / size; // balanced on an edge: it goes the way it is already turning
+          if (Math.abs(slope) > 0.04) settled = false;
+          p.w.addScaledVector(axis, -slope * 40 * dt);
+        }
+        p.rest = settled && p.v.lengthSq() < 0.0004 && p.w.lengthSq() < 0.09 ? p.rest + dt : 0; if (p.rest > 0.3) p.asleep = true;
+      } else p.rest = 0;
+      p.node.position.copy(p.c).sub(tmp.copy(p.mid).applyQuaternion(q));
+    }
+  }
 
   // shaft height one side needs so that its lower plate just touches the floor at the given body pitch
   function sideHeight(psi, pitch) {
@@ -253,6 +319,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     if (state.health > 0 && state.health <= 1 && !state.dead) batteries[2].material.emissive.copy(bodyMat.color).multiplyScalar(0.25 + 0.45 * (0.5 + 0.5 * Math.sin(state.time * 9)));
     move.forward = move.yaw = move.speed = 0;
     applyLaserFx(dt); updateBolts(dt);
+    if (state.broken) { stepWreck(dt); return move; }
     if (state.clip) { mixer.update(dt); return move; }
     const k = Math.min(1, dt * 9); state.revL += (state.tgtL - state.revL) * k; state.revR += (state.tgtR - state.revR) * k;
     const a0L = advance(state.psiL), a0R = advance(state.psiR);
@@ -287,7 +354,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   if (layer) root.traverse(o => { if (o.isLight) o.layers.enableAll(); else o.layers.set(layer); }); // lets a game draw the robot in a pass of its own; its lights still reach everything
   return {
     root, meta, state, cone, hitboxes, sockets, materials, colorSlots, batteries, mixer, actions, bolts, shots: SHOTS.map(k => ({ name: k.name, power: k.power })), nodes: { chassis, camL, camR, laser: laserSocket, legs: legs.map(l => l.o) },
-    update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, cancelCharge, laserRay, hit, die, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,
+    update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, cancelCharge, laserRay, hit, die, shatter, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,
     dispose() { for (const b of bolts) b.object.removeFromParent(); bolts.length = 0; for (const s of sparks) s.m.removeFromParent(); sparks.length = 0; },
     get strideMetres() { return STRIDE / 1000 * scale * strideGain; }
   };

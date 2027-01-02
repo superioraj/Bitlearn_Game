@@ -11,7 +11,7 @@
 | 메뉴 | 내용 |
 | --- | --- |
 | Single | 3인칭 픽셀 슈팅. 0과 1로 된 비트 세계에 쳐들어오는 숫자와 기호를 LED 레이저로 막습니다 |
-| Simulation | 비트런 1대를 직접 몰아 보는 화면. 색 바꾸기, 표정, 체력, 내장 클립 확인 |
+| Simulation | 비트런 1대를 직접 몰아 보는 화면. 색 바꾸기, 표정, 체력, 쓰러짐·부서짐, 내장 클립 확인 |
 | Setting | 언어(한국어·English), 그래픽 품질(LOD), 픽셀 화면, 비트런 그래픽(실물 3D·픽셀), 외곽선, 그림자, CRT 효과, 조작 안내 |
 
 ### 화면 스타일
@@ -39,7 +39,7 @@
 
 - 레이저 세기는 보통 1, 2초 모으면 4, 3초 넘게 모으고 떼면 12입니다. 탄은 세기가 남는 동안 적을 뚫고 지나갑니다. 에셋 기본값(1·2·4)을 게임에서 바꿔 쓴 값입니다(`DAMAGE`).
 - 점수: 숫자를 1 깎을 때마다 10점, 비트로 되돌리면 20점, 기호는 `!` 40 · `?` 60 · `#` 120점. 최고 점수는 이 브라우저에 저장됩니다.
-- 적에게 닿으면 등 뒤 배터리가 한 칸 꺼집니다. 세 칸이 모두 꺼지면 끝나고, 웨이브를 정리할 때마다 한 칸이 다시 찹니다.
+- 적에게 닿으면 등 뒤 배터리가 한 칸 꺼집니다. 세 칸이 모두 꺼지면 비트런이 부서지며 끝나고, 웨이브를 정리할 때마다 한 칸이 다시 찹니다.
 - 웨이브는 한쪽에서 몰려옵니다. WAVE 4부터 두 방향, WAVE 8부터 세 방향이고, 웨이브가 오를수록 큰 숫자가 섞이고 더 촘촘하게 옵니다.
 
 | 입력 | 동작 |
@@ -222,10 +222,12 @@ Three.js에서는 런타임 모듈이 보행·발사·피격을 직접 계산하
 | `bolts` | 날아가는 탄 목록. 각 탄에 `position`, `previous`, `direction`, `power`, `kind`, `hit(point)` |
 | `laserRay()` | 다음 탄이 나갈 `{ origin, direction, inCone }` |
 | `state.charge`, `state.level`, `state.hold` | 모은 정도(0–1), 단계(0–2), 누른 시간(초). HUD용 |
+| `state.dead`, `state.broken` | 쓰러졌거나 부서진 상태인지 |
 | `setColor(part, hex)` / `setColors(map)` / `getColors()` | 색 바꾸기 |
 | `setLedColor(hex)` | LED, 탄, 플레어 색 |
 | `hit(strength)` | 피격 흔들림 |
 | `die()` / `revive()` | `Death` 클립 재생 / 복귀 |
+| `shatter()` | 부서짐. 다리판 4장, 캠 스택 2개, 배터리 3개가 튕겨 나가고 몸체가 주저앉으며, 로봇 색의 파편이 흩어집니다. 조각은 상자로 근사해 떨어지고 튀고 눕습니다. `revive()`가 다시 조립합니다 |
 | `setFace(name 또는 5행 문자열 배열)` | LED 표정. 이름은 `HAPPY ANGRY SAD SURPRISED TARGET HEART SKULL ASLEEP YES NO` |
 | `setHealth(0..3)` | 배터리 셀 밝기 |
 | `raycast(raycaster)` | 가장 가까운 히트박스 `{ name, multiplier, point, distance }` |

@@ -271,11 +271,16 @@ function start(saved) {
   fireBtn.addEventListener('keydown', e => { if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) trigger(true); });
   fireBtn.addEventListener('keyup', e => { if (e.code === 'Space' || e.code === 'Enter') trigger(false); });
   fireBtn.addEventListener('blur', () => trigger(false));
-  $('#hitBtn').addEventListener('click', () => { if (!bot || bot.state.clip) return; bot.hit(1); if (ui.health > 0) { ui.health -= 1; applyUI(); } if (ui.health === 0) $('#dieBtn').click(); else flashFace('SURPRISED', 0.5); });
+  $('#hitBtn').addEventListener('click', () => { if (!bot || bot.state.clip || bot.state.dead) return; bot.hit(1); if (ui.health > 0) { ui.health -= 1; applyUI(); } if (ui.health === 0) $('#dieBtn').click(); else flashFace('SURPRISED', 0.5); });
   $('#dieBtn').addEventListener('click', () => {
     if (!bot) return;
     if (bot.state.dead) { bot.revive(); ui.health = 3; ui.face = 'HAPPY'; clipState.name = ''; applyUI(); }
     else { setDrive('stop'); leaveClip(); bot.die(); ui.health = 0; bot.setHealth(0); $$('#cells .cell').forEach(c => c.setAttribute('aria-pressed', 'false')); clipState.name = 'Death'; clipState.loop = false; clipRead(); }
+  });
+  $('#breakBtn').addEventListener('click', () => { // the robot breaks apart; the button beside it stands it up again
+    if (!bot || bot.state.broken) return;
+    setDrive('stop'); leaveClip(); if (bot.state.dead) bot.revive();
+    bot.shatter(); ui.health = 0; bot.setHealth(0); $$('#cells .cell').forEach(c => c.setAttribute('aria-pressed', 'false')); clipState.name = ''; clipRead();
   });
   $('#cells').addEventListener('click', e => { const b = e.target.closest('.cell'); if (!b) return; const n = +b.dataset.cell; ui.health = ui.health === n ? n - 1 : n; applyUI(); });
   $('#parts').addEventListener('click', e => { const b = e.target.closest('.part'); if (!b) return; ui.part = b.dataset.part; applyUI(); });
@@ -284,7 +289,7 @@ function start(saved) {
   $('#presets').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b || !bot) return; Object.assign(ui.colors, bot.meta.colorPresets[b.dataset.preset]); applyUI(); });
   $('#lods').addEventListener('click', e => { const b = e.target.closest('.btn'); if (b) setLOD(+b.dataset.lod); });
   $$('[data-toggle]').forEach(b => b.addEventListener('click', () => { ui[b.dataset.toggle] = !ui[b.dataset.toggle]; persist(); applyUI(); }));
-  $('#clips').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b || !bot) return; setDrive('stop'); bot.state.dead = false; const name = b.dataset.clip, loop = !['Fire', 'Hit', 'Death'].includes(name); bot.play(name, { loop }); clipState.name = name; clipState.loop = loop; clipRead(); });
+  $('#clips').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b || !bot) return; setDrive('stop'); if (bot.state.broken) bot.revive(); bot.state.dead = false; const name = b.dataset.clip, loop = !['Fire', 'Hit', 'Death'].includes(name); bot.play(name, { loop }); clipState.name = name; clipState.loop = loop; clipRead(); });
   let camTween = null;
   $('#views').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; const to = new THREE.Vector3().fromArray(VIEWS[b.dataset.view]).add(controls.target); if (reduceMotion) { camera.position.copy(to); return; } camTween = { from: camera.position.clone(), to, t: 0 }; });
   const KEYMAP = { KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyA: 'a', ArrowLeft: 'a', KeyD: 'd', ArrowRight: 'd' };

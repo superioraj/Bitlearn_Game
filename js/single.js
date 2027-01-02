@@ -94,7 +94,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   const botShadow = new THREE.Mesh(blobGeo, MAT.shadow); botShadow.scale.set(1.25, 1, 0.8); botShadow.position.y = 0.012; scene.add(botShadow);
 
   // ---- state ----
-  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0 };
+  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0, shake: 0 };
   try { game.best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage: the best score lasts for this visit only */ }
   const enemies = [], keys = new Set();
   const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster(), aimPoint = new THREE.Vector3();
@@ -127,7 +127,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   }
   function reset() {
     for (const e of enemies) scene.remove(e.obj); enemies.length = 0; bits.length = 0; bitMesh.count = 0;
-    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0 });
+    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0, shake: 0 });
     for (const r of groundMat.uniforms.ripples.value) r.z = -99;
     keys.clear(); releaseStick();
     if (bot) { bot.revive(); bot.dispose(); bot.setColors(settings.colors); bot.setHealth(3); bot.root.position.set(0, 0, 0); bot.root.rotation.y = 0; bot.setDrive(0, 0); bot.cancelCharge(); bot.setFace('ANGRY'); }
@@ -189,8 +189,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     if (game.invuln > 0 || game.state !== 'playing') return;
     game.health -= 1; game.invuln = 1.2; bot.hit(1); bot.setHealth(game.health); hud(); ripple(game.x, game.z, 0.6);
     stage.classList.add('hurt'); hurtTimer = 0.12;
-    if (game.health <= 0) {
-      bot.cancelCharge(); bot.setDrive(0, 0); bot.die(); game.overTimer = 1.7;
+    if (game.health <= 0) { // the last cell is gone: the robot breaks apart
+      bot.cancelCharge(); bot.setDrive(0, 0); bot.shatter(); game.overTimer = 2.6; game.shake = 0.5; ripple(game.x, game.z, 1.5);
       if (game.score > game.best) { game.best = game.score; try { localStorage.setItem(BEST_KEY, String(game.best)); } catch (e) { /* not kept this time */ } }
     } else setFace('SURPRISED', 0.45);
   }
@@ -349,7 +349,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     el.charge.style.width = (bot.state.trigger ? Math.min(100, bot.state.hold / 3 * 100) : 0) + '%';
     // the world follows the robot: the ground plane, its shadow and the repeating sky
     groundMat.uniforms.time.value = game.time; groundMat.uniforms.player.value.set(game.x, game.z); ground.position.set(Math.round(game.x), 0, Math.round(game.z));
-    botShadow.visible = settings.shadows; botShadow.position.set(game.x, 0.012, game.z); botShadow.rotation.y = game.heading;
+    botShadow.visible = settings.shadows && !bot.state.broken; botShadow.position.set(game.x, 0.012, game.z); botShadow.rotation.y = game.heading;
     for (const b of skyBits) {
       const x = game.x + ((b.x - game.x) % SKY + SKY * 1.5) % SKY - SKY / 2, z = game.z + ((b.z - game.z) % SKY + SKY * 1.5) % SKY - SKY / 2, edge = Math.max(Math.abs(x - game.x), Math.abs(z - game.z));
       b.m.position.set(x, b.y + Math.sin(game.time * 0.3 + b.a) * 0.8, z); b.m.rotation.y = b.a + game.time * b.spin; b.m.scale.setScalar(b.s * Math.min(1, (SKY / 2 - edge) / 20)); // shrinks away where the field wraps
@@ -357,7 +357,9 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     // third-person camera: behind and above, looking over the robot at the ground ahead
     let dh = game.heading - game.camHeading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); game.camHeading += dh * Math.min(1, dt * 6 || 1);
     const sx = Math.sin(game.camHeading), cz = Math.cos(game.camHeading);
-    camera.position.set(game.x - sx * 5.6, 3.3, game.z - cz * 5.6); camera.lookAt(game.x + sx * 6, 0.9, game.z + cz * 6);
+    camera.position.set(game.x - sx * 5.6, 3.3, game.z - cz * 5.6);
+    if (game.shake > 0 && game.state !== 'paused') { game.shake = Math.max(0, game.shake - dt); const k = 0.22 * game.shake / 0.5; camera.position.x += (Math.random() - 0.5) * k; camera.position.y += (Math.random() - 0.5) * k; camera.position.z += (Math.random() - 0.5) * k; } // the screen shakes when the robot breaks
+    camera.lookAt(game.x + sx * 6, 0.9, game.z + cz * 6);
   }
   function resize(w, h) { camera.aspect = w / h; camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
 

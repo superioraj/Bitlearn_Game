@@ -8,7 +8,7 @@ export const EN = {
   sim_lede: 'Drive one Bitrun here. The view loads the delivered files (GLB and runtime module) as they are.',
   tb_format: 'Format', tb_size: 'Real size', tb_scale: 'Game scale', tb_axes: 'Forward / left',
   keys: 'Drag to orbit · wheel to zoom · W A S D to drive · Space for laser (hold to charge)',
-  g_drive: 'DRIVE', d_fwd: 'Forward', d_left: 'Left', d_stop: 'Stop', d_right: 'Right', d_back: 'Back', l_rev: 'Cam speed', b_laser: 'Laser', b_hit: 'Take hit',
+  g_drive: 'DRIVE', d_fwd: 'Forward', d_left: 'Left', d_stop: 'Stop', d_right: 'Right', d_back: 'Back', l_rev: 'Cam speed', b_laser: 'Laser', b_hit: 'Take hit', b_break: 'Break apart',
   h_fire: 'Tap the Laser button or Space for one bolt. Hold 2 s for a medium bolt; hold past 3 s and release for a strong one.',
   g_aim: 'LASER AIM', l_yaw: 'Left/right', l_pitch: 'Up/down', h_aim: 'Bolts leave the LED matrix and fly where you aim. The LED face rocks between 14° and 24°, but the direction holds.',
   g_face: 'LED FACE', h_led: 'Click LEDs to draw your own face. While the laser charges, the LEDs fill from the outer ring inward.',
