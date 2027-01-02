@@ -9,12 +9,13 @@ import { createSingleGame } from './single.js';
 import { createArchitecture } from './arch.js';
 import { sound } from './sound.js';
 import { fx } from './fx.js';
+import { createIntro } from './intro.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const SCALE = 10, STORE = 'bitrun-settings';
 const LOD_INFO = [{ tris: 20080, calls: 20 }, { tris: 7007, calls: 20 }, { tris: 4147, calls: 17 }];
 const PARTS = ['body', 'leg_L_0', 'leg_L_1', 'leg_R_0', 'leg_R_1'], VIEW_NAMES = ['menu', 'single', 'simulation', 'architecture', 'options'];
-const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true, pixel: true, botPixel: false, crt: true, sound: true }; // botPixel: draw Bitrun in the world's big pixels too (off: the robot stays a smooth 3D model)
+const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true, pixel: true, botPixel: false, crt: true, sound: true, intro: true }; // botPixel: draw Bitrun in the world's big pixels too (off: the robot stays a smooth 3D model)
 const COLOR_LEVELS = 8; // pixel screen: steps per colour channel (an ordered dither fills in between)
 const ui = { ...DEFAULTS, drive: 'stop', rev: 1.5, hit: false, sock: false, wire: false, part: 'all', colors: Object.fromEntries(PARTS.map(k => [k, '#009999'])), face: 'HAPPY', custom: null, health: 3, yaw: 0, pitch: 0 };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -36,7 +37,7 @@ function start(saved) {
   try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* storage can be missing; defaults are fine */ }
   if (saved && saved.ui) { const keep = ui.colors; Object.assign(ui, saved.ui); ui.colors = { ...keep, ...(saved.ui.colors || {}) }; }
   if (!STR[ui.lang]) ui.lang = 'ko'; if (![0, 1, 2].includes(ui.lod)) ui.lod = 0; for (const k of ['ink', 'shadows', 'pixel', 'botPixel', 'crt', 'sound']) ui[k] = !!ui[k];
-  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows, pixel: ui.pixel, botPixel: ui.botPixel, crt: ui.crt, sound: ui.sound })); } catch (e) { /* not saved this time */ } };
+  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows, pixel: ui.pixel, botPixel: ui.botPixel, crt: ui.crt, sound: ui.sound, intro: ui.intro })); } catch (e) { /* not saved this time */ } };
   window.claude?.hot?.snapshot?.(() => ({ ui: { ...ui, drive: 'stop' } }));
   const applyChrome = () => { // what the settings change outside the 3D view
     document.documentElement.classList.toggle('no-crt', !ui.crt); sound.enabled = ui.sound;
@@ -49,11 +50,13 @@ function start(saved) {
   const setLoadMsg = text => loadmsgs.forEach(el => { el.hidden = !text; if (text) { el.removeAttribute('data-i18n'); el.textContent = text; } });
   let view = 'menu', stageEl = menuStage;
   let renderer = null, camera = null, controls = null; // the text screens still work if WebGL is missing
+  let intro = null; // the opening, played once when the page opens on the menu
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); } catch (e) { setLoadMsg(t().noWebgl); }
 
   // ---- views: menu, single, simulation, options (the hash keeps the current one) ----
   function show(name) {
     if (!VIEW_NAMES.includes(name)) name = 'menu';
+    if (intro && intro.active && name !== 'menu') intro.skip(); // leaving by the address bar ends the opening
     if (renderer && view === 'simulation' && name !== 'simulation') { setDrive('stop'); trigger(false); pressed.clear(); }
     if (arch && view === 'architecture' && name !== 'architecture') { arch.leave(); controls.target.set(0, 0.56, 0.1); camTween = null; applyUI(); }
     if (game && view === 'single' && name !== 'single') game.pause();
@@ -76,7 +79,7 @@ function start(saved) {
     if (name === 'menu' && finePointer) focusMenu(Math.max(0, ['single', 'simulation', 'architecture', 'options'].indexOf(from))); // the cursor returns to the entry you came back from
   }
   // a chosen entry blinks twice, then the screen changes behind a dissolve of bits (js/fx.js)
-  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; const to = b.dataset.go; if (to !== view) fx.pick(b, () => show(to), { back: to === 'menu' }); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; const to = b.dataset.go; if (to !== view && !(intro && intro.active)) fx.pick(b, () => show(to), { back: to === 'menu' }); });
   // the menu works like a terminal list: up and down move the cursor, Enter runs the entry
   const menuItems = $$('#menuList .menu-item'), finePointer = matchMedia('(pointer: fine)').matches;
   const focusMenu = i => menuItems[(i + menuItems.length) % menuItems.length].focus({ preventScroll: true });
@@ -85,6 +88,7 @@ function start(saved) {
     b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !fx.busy) b.focus({ preventScroll: true }); });
   });
   addEventListener('keydown', e => {
+    if (intro && intro.active) { if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') { e.preventDefault(); intro.skip(); } return; } // any of these skips the opening
     if (e.key === 'Escape' && view === 'options') { fx.pick($('#bar [data-go=menu]'), () => show('menu'), { back: true }); return; }
     if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     e.preventDefault(); if (fx.busy) return; // the cursor stays on the chosen entry while it blinks
@@ -167,7 +171,7 @@ function start(saved) {
   function resize() {
     W = Math.max(1, stageEl.clientWidth); H = Math.max(1, stageEl.clientHeight); ratio = Math.min(2, window.devicePixelRatio || 1);
     camera.aspect = W / H;
-    if (view === 'menu' && W > 700) camera.setViewOffset(W, H, 0, H * 0.13, W, H); else camera.clearViewOffset(); // on the title screen the robot stands between the logo and the menu
+    if (view === 'menu' && W > 700 && !(intro && intro.active)) camera.setViewOffset(W, H, 0, H * 0.13, W, H); else camera.clearViewOffset(); // on the title screen the robot stands between the logo and the menu
     camera.updateProjectionMatrix(); if (game) game.resize(W, H);
     const u = inkMat.uniforms, ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss);
     renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); rt.setSize(rw, rh); u.texelR.value.set(1 / rw, 1 / rh); u.thickR.value = ss * 0.9; pixelApplied = ui.pixel;
@@ -313,7 +317,7 @@ function start(saved) {
 
   // ---- settings ----
   function wireSettings() {
-    $('#view-options').addEventListener('click', e => { const b = e.target.closest('.btn'); if (b) { fx.flash(b); sound.toggle(); } }); // every choice answers with the same two blinks
+    $('#view-options').addEventListener('click', e => { const b = e.target.closest('.btn'); if (b && b.id !== 'introPlay') { fx.flash(b); sound.toggle(); } }); // every choice answers with the same two blinks
     $('#langs').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui.lang = b.dataset.lang; persist(); applyLang(); $('#barTitle').textContent = t().titles[view] || ''; if (renderer) applyUI(); });
     $('#quality').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; if (renderer) setLOD(+b.dataset.lod); });
     $$('[data-setting]').forEach(row => row.addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui[row.dataset.setting] = b.dataset.value === '1'; persist(); applyChrome(); if (renderer) applyUI(); }));
@@ -353,7 +357,8 @@ function start(saved) {
     const dt = Math.min(clock.getDelta(), 0.05);
     if (view === 'single') { if (game) { game.update(dt); draw(game.scene, game.camera, 14, 26); } return; } // in the game only nearby things are outlined
     if (view !== 'menu' && view !== 'simulation' && view !== 'architecture') return; // nothing to draw on the text screens
-    if (bot) {
+    const opening = view === 'menu' && intro.active;
+    if (bot && !intro.holdsBot) { // while the opening is putting the robot together, it moves the parts itself
       const mv = bot.update(dt); if (view !== 'architecture') bot.root.rotation.y += mv.yaw; // treadmill: the robot turns in place and the mat slides under it
       const s = t(), held = bot.state.hold, label = !bot.state.trigger ? s.ready : held >= 3 ? s.strong : held >= 2 ? s.medium(held.toFixed(1)) : s.charging(held.toFixed(1));
       if (chargeRead.textContent !== label) chargeRead.textContent = label; chargeBar.style.width = (bot.state.trigger ? Math.min(100, held / 3 * 100) : 0) + '%';
@@ -363,7 +368,8 @@ function start(saved) {
       for (const h of helpers) { h.obj.visible = sim && (h.kind === 'hit' ? ui.hit : ui.sock); if (h.obj.visible) h.obj.matrix.copy(h.node.matrixWorld); }
       for (const l of labelItems) { const on = sim && (l.kind === 'hit' ? ui.hit : ui.sock); l.el.hidden = !on; if (!on) continue; v3.set(0, l.lift, 0); l.node.localToWorld(v3).project(camera); l.el.style.left = ((v3.x + 1) / 2 * W) + 'px'; l.el.style.top = ((1 - v3.y) / 2 * H) + 'px'; }
     }
-    if (view === 'menu') { // the camera drifts slowly across the front of the robot
+    if (opening) intro.update(dt, W, H);
+    else if (view === 'menu') { // the camera drifts slowly across the front of the robot
       if (!reduceMotion) orbit = 0.55 + 0.45 * Math.sin(clock.elapsedTime * 0.22);
       const r = W > 700 ? 7.4 : 5.2; camera.position.set(controls.target.x + Math.sin(orbit) * r, 1.9, controls.target.z + Math.cos(orbit) * r); camera.lookAt(controls.target);
     } else {
@@ -374,10 +380,13 @@ function start(saved) {
     draw(scene, camera);
     if (view === 'simulation' && (ui.hit || ui.sock)) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(overlay, camera); renderer.autoClear = true; }
   }
-  if (new URLSearchParams(location.search).has('debug')) window.__bitrun = { ui, get game() { return game; }, get bot() { return bot; }, get arch() { return arch; }, camera, fx }; // open the page with ?debug to inspect state from the console
+  if (new URLSearchParams(location.search).has('debug')) window.__bitrun = { ui, get game() { return game; }, get bot() { return bot; }, get arch() { return arch; }, camera, fx, get intro() { return intro; } }; // open the page with ?debug to inspect state from the console
+  intro = createIntro({ THREE, el: $('#view-menu .menu'), camera, getBot: () => bot, onLayout: resize, onDone: () => { applyUI(); if (view === 'menu' && finePointer) focusMenu(0); } });
+  $('#introPlay').addEventListener('click', e => fx.pick(e.currentTarget, () => { show('menu'); intro.start(); }, { back: true }));
   show(location.hash.slice(1) || 'menu');
   applyUI();
   setLOD(ui.lod);
+  if (view === 'menu' && ui.intro && !reduceMotion && new URLSearchParams(location.search).get('intro') !== '0') intro.start(); // ?intro=0 opens straight on the menu
   frame();
 }
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
