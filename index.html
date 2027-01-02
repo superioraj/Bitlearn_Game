@@ -77,7 +77,7 @@ canvas#gl{display:block;width:100%;height:100%}
 
 <style>
 /* 타이틀 화면: 위에 로고, 가운데에 비트런, 아래에 메뉴. 모두 가운데 정렬 */
-.menu{margin:26px 0 36px;height:clamp(560px,86vh,780px)}
+.menu{margin:26px 0 36px;height:clamp(600px,88vh,800px)}
 .menu-stage{position:absolute;inset:0}
 .menu-panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px 20px 16px;pointer-events:none;
   background:linear-gradient(180deg,rgba(2,7,3,.92) 0%,rgba(2,7,3,0) 30%,rgba(2,7,3,0) 50%,rgba(2,7,3,.86) 74%,rgba(2,7,3,.96) 100%);animation:crt-flicker 6.5s steps(1,end) infinite}
@@ -89,7 +89,7 @@ canvas#gl{display:block;width:100%;height:100%}
 .menu-panel .chip-pcb{animation:emblem-halo 3.4s ease-in-out infinite}
 .tagline{margin-top:12px;font:400 15px/1.5 var(--pix);color:var(--text)}
 .menu-list{position:relative;margin-top:auto;display:grid;gap:2px;width:min(560px,100%);padding-bottom:34px}
-.menu-item{display:grid;gap:5px;justify-items:center;padding:8px 12px 9px;border:1px solid transparent;border-radius:2px;background:none;cursor:pointer}
+.menu-item{display:grid;gap:5px;justify-items:center;padding:6px 12px 7px;border:1px solid transparent;border-radius:2px;background:none;cursor:pointer}
 .menu-item b{font:700 36px/1.1 var(--pix-s);letter-spacing:.08em;text-transform:uppercase;color:var(--crt);text-shadow:0 0 8px var(--crt-glow-soft)}
 .menu-item b::before{content:">";margin-right:.5em;opacity:0}
 .menu-item b::after{content:"<";margin-left:.5em;opacity:0}
@@ -114,6 +114,7 @@ canvas#gl{display:block;width:100%;height:100%}
       <nav class="menu-list" id="menuList" aria-label="메뉴">
         <button class="menu-item" data-go="single"><b>Single</b><span data-i18n="m_single">비트 세계로 쳐들어오는 숫자와 기호 막기</span></button>
         <button class="menu-item" data-go="simulation"><b>Simulation</b><span data-i18n="m_sim">비트런 1대를 직접 조종</span></button>
+        <button class="menu-item" data-go="architecture"><b>Architecture</b><span data-i18n="m_arch">비트런의 구조를 스캔해서 살펴보기</span></button>
         <button class="menu-item" data-go="options"><b>Setting</b><span data-i18n="m_set">언어와 화면</span></button>
       </nav>
       <p class="menu-foot" data-i18n="m_foot">↑ ↓ 선택 · ENTER 실행</p>
@@ -133,6 +134,22 @@ canvas#gl{display:block;width:100%;height:100%}
 .g-charge{position:absolute;left:50%;bottom:18px;width:min(260px,56%);height:10px;transform:translateX(-50%);border:1px solid var(--crt-dim);background:rgba(2,7,3,.6);pointer-events:none}
 .g-charge i{display:block;height:100%;width:0;background:repeating-linear-gradient(90deg,var(--led) 0 6px,transparent 6px 8px);box-shadow:0 0 8px var(--led-glow)}
 .g-charge b{position:absolute;top:-4px;bottom:-4px;left:66.7%;width:2px;background:var(--crt)}
+.g-boost{position:absolute;left:50%;bottom:10px;width:min(260px,56%);height:4px;transform:translateX(-50%);background:rgba(2,7,3,.6);border:1px solid var(--line);pointer-events:none}
+.g-boost i{display:block;height:100%;width:100%;background:var(--crt);box-shadow:0 0 6px var(--crt-glow)}
+.g-boost.busy i{background:var(--crt-dim);box-shadow:none}
+/* 터치 조작: 왼쪽 아래 반투명 방향 패드, 오른쪽 아래 A(레이저) · B(부스터) */
+.g-pad{position:absolute;left:14px;bottom:14px;width:136px;height:136px;border-radius:50%;border:1px solid rgba(125,255,84,.45);background:rgba(125,255,84,.07);touch-action:none}
+.g-pad i{position:absolute;font:400 15px/1 var(--pix);font-style:normal;color:rgba(125,255,84,.6)}
+.g-pad .u{left:50%;top:9px;transform:translateX(-50%)}.g-pad .d{left:50%;bottom:9px;transform:translateX(-50%)}.g-pad .l{left:10px;top:50%;transform:translateY(-50%)}.g-pad .r{right:10px;top:50%;transform:translateY(-50%)}
+.g-pad i.on{color:var(--crt-bright);text-shadow:0 0 10px var(--crt-glow)}
+.g-pad b{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px;border-radius:50%;border:1px solid rgba(125,255,84,.55);background:rgba(125,255,84,.14)}
+.g-btns{position:absolute;right:14px;bottom:14px;width:150px;height:126px}
+.g-btn{position:absolute;width:68px;height:68px;padding:0;border-radius:50%;border:1px solid rgba(125,255,84,.55);background:rgba(125,255,84,.1);color:var(--crt);font:700 24px/1 var(--pix-s);touch-action:none;-webkit-tap-highlight-color:transparent}
+.g-btn.a{right:0;top:0;border-color:rgba(255,48,56,.75);background:rgba(255,48,56,.13);color:#ff9a9e}
+.g-btn.b{left:0;bottom:0}
+.g-btn.on{background:rgba(125,255,84,.32)}.g-btn.a.on{background:rgba(255,48,56,.4)}
+.g-charge{bottom:22px}
+.game.touch .g-charge{bottom:auto;top:46px}.game.touch .g-boost{bottom:auto;top:62px}
 .g-banner{position:absolute;left:0;right:0;top:18%;text-align:center;font:700 36px/1.1 var(--pix-s);letter-spacing:.18em;pointer-events:none;color:var(--crt-bright);text-shadow:0 0 14px var(--crt-glow)}
 .g-hurt{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px 24px rgba(255,48,56,.55);opacity:0;transition:opacity .4s}
 .game.hurt .g-hurt{opacity:1;transition:none}
@@ -149,6 +166,9 @@ canvas#gl{display:block;width:100%;height:100%}
     <div class="g-hud"><span><b>WAVE</b><span id="gWave">01</span></span><span><b>SCORE</b><span id="gScore">000000</span></span></div>
     <div class="g-cells" id="gCells" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div>
     <div class="g-charge" aria-hidden="true"><i id="gCharge"></i><b></b></div>
+    <div class="g-boost" id="gBoostBar" aria-hidden="true"><i id="gBoost"></i></div>
+    <div class="g-pad" id="gPad" hidden aria-hidden="true"><i class="u">▲</i><i class="l">◀</i><i class="r">▶</i><i class="d">▼</i><b></b></div>
+    <div class="g-btns" id="gBtns" hidden><button class="g-btn b" id="gB" aria-label="부스터">B</button><button class="g-btn a" id="gA" aria-label="레이저">A</button></div>
     <div class="g-banner" id="gBanner" hidden></div>
     <div class="g-hurt" aria-hidden="true"></div>
     <div class="g-panel" id="gPanel"><div>
@@ -163,6 +183,69 @@ canvas#gl{display:block;width:100%;height:100%}
       <button class="btn primary" id="gBtn">시작</button>
       <p class="hint" id="gHint">W S 전진·후진 · A D 방향 전환 · 마우스로 조준 · 클릭이나 Space로 레이저 (2초 중간, 3초 넘게 누르고 떼면 강함)</p>
     </div></div>
+  </div>
+</section>
+
+<style>
+/* Architecture: 로봇 분석 화면. 3D 위에 번호 표식, 조준 괄호, 지시선, 스스로 타이핑되는 판독 카드를 얹는다 */
+.arch{margin:16px 0 10px;height:clamp(500px,82vh,800px);color:var(--crt);font:400 15px/1.4 var(--pix)}
+.a-view{position:absolute;inset:0;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
+.a-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.a-svg path{fill:none;stroke:var(--crt-bright);stroke-width:1.5;filter:drop-shadow(0 0 4px var(--crt-glow))}
+.a-marks{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.a-mark{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;min-width:28px;height:22px;padding:0 5px;border:1px solid var(--crt);border-radius:0;background:rgba(2,7,3,.8);color:var(--crt);font:700 12px/20px var(--pix-s);cursor:pointer;text-shadow:0 0 6px var(--crt-glow-soft);box-shadow:0 0 8px var(--crt-glow-soft)}
+.a-mark:hover{color:var(--crt-bright);box-shadow:0 0 12px var(--crt-glow)}
+.a-mark.behind{opacity:.38}
+.a-marks.focus .a-mark{opacity:.45}.a-marks.focus .a-mark.behind{opacity:.2}
+.a-marks.focus .a-mark.on{display:none!important}
+.a-dot{position:absolute;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid var(--amber);box-shadow:0 0 8px rgba(255,176,0,.6);animation:crt-pulse 1.2s ease-in-out infinite}
+.a-tag{position:absolute;transform:translate(-50%,-50%);font:400 12px/1 var(--pix-s);color:var(--crt-bright);background:rgba(2,7,3,.82);border:1px solid var(--crt-dim);padding:3px 6px;white-space:nowrap}
+.a-scan{position:absolute;left:0;right:0;top:0;height:3px;background:var(--crt-bright);box-shadow:0 0 22px 8px var(--crt-glow);opacity:0;pointer-events:none}
+.arch.scan .a-scan{animation:a-sweep .95s linear 1}
+@keyframes a-sweep{0%{top:0;opacity:.95}100%{top:100%;opacity:.25}}
+.a-head{position:absolute;left:16px;top:12px;display:grid;gap:3px;pointer-events:none}
+.a-head b{font:700 24px/1.1 var(--pix-s);letter-spacing:.12em;color:var(--crt-bright);text-shadow:0 0 12px var(--crt-glow)}
+.a-head span{font:400 12px/1.4 var(--pix-s);letter-spacing:.1em;color:var(--crt)}
+.a-data{position:absolute;left:16px;bottom:44px;font:400 12px/1.4 var(--mono);letter-spacing:.06em;color:var(--crt-dim);white-space:pre;pointer-events:none}
+.a-list{position:absolute;left:16px;top:82px;display:grid;gap:4px;width:214px}
+.a-item{display:flex;gap:9px;align-items:baseline;text-align:left;padding:6px 9px;border:1px solid var(--line);border-radius:0;background:rgba(2,7,3,.74);color:var(--crt);cursor:pointer;font:400 15px/1.3 var(--pix)}
+.a-item i{font:700 12px/1 var(--pix-s);color:var(--muted)}
+.a-item:hover,.a-item.on{border-color:var(--crt);color:var(--crt-bright);box-shadow:0 0 10px var(--crt-glow-soft)}
+.a-item.on i{color:var(--amber)}
+.a-card{position:absolute;right:16px;top:16px;max-height:calc(100% - 76px);width:min(370px,40%);overflow:auto;padding:14px 16px 16px;border:1px solid var(--crt-dim);background:rgba(2,7,3,.88);box-shadow:0 0 18px var(--crt-glow-soft);display:grid;gap:10px;align-content:start}
+.a-code{font:700 12px/1.2 var(--pix-s);letter-spacing:.14em;color:var(--amber);text-shadow:0 0 8px rgba(255,176,0,.4)}
+.a-card h2{font:700 24px/1.2 var(--pix-s);color:var(--crt-bright);text-shadow:0 0 12px var(--crt-glow)}
+.a-text{color:var(--text);font:400 15px/1.7 var(--pix)}
+.a-text::after{content:"▮";color:var(--crt);animation:crt-blink 1s steps(1,end) infinite}
+.a-specs{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 14px;margin:0;padding-top:8px;border-top:1px solid var(--line);font:400 12px/1.6 var(--pix-s)}
+.a-specs dt{color:var(--muted)}.a-specs dd{margin:0;color:var(--crt)}
+.a-points{list-style:none;margin:0;padding:8px 0 0;border-top:1px solid var(--line);display:grid;gap:6px;font:400 12px/1.55 var(--pix-s);color:var(--text)}
+.a-points b{display:block;color:var(--crt-bright)}
+.a-foot{position:absolute;left:16px;right:16px;bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;pointer-events:none}
+.a-foot span{font:400 12px/1.5 var(--pix-s);color:var(--muted)}
+.a-foot .btn{pointer-events:auto;flex:none}
+@media (max-width:820px){.arch{height:auto;display:flex;flex-direction:column;overflow:visible}.a-view{position:relative;height:56vh;min-height:330px;border-bottom:1px solid var(--line)}
+  .a-data{bottom:8px;left:10px}.a-list{position:static;width:auto;display:flex;flex-wrap:wrap;padding:10px 10px 0}.a-item{padding:5px 8px}.a-card{position:static;width:auto;max-height:none;margin:10px;box-shadow:none}.a-foot{position:static;padding:10px;flex-wrap:wrap}}
+</style>
+<section class="view" id="view-architecture" hidden>
+  <div class="arch screen">
+    <div class="a-view" id="archStage" tabindex="0" aria-label="Architecture 3D 화면. 드래그로 회전">
+      <svg class="a-svg" id="aSvg" aria-hidden="true"><path d=""/></svg>
+      <div class="a-marks" id="aMarks"></div>
+      <div class="a-scan" aria-hidden="true"></div>
+      <div class="a-head"><b>ARCHITECTURE</b><span id="aStatus">SCANNING…</span></div>
+      <div class="a-data" id="aData" aria-hidden="true"></div>
+      <div class="loadmsg" data-i18n="loading">모델을 불러오는 중입니다…</div>
+    </div>
+    <nav class="a-list" id="aList" aria-label="구조 목록"></nav>
+    <aside class="a-card" id="aCard" hidden aria-live="polite">
+      <p class="a-code" id="aCode"></p>
+      <h2 id="aName"></h2>
+      <p class="a-text" id="aText"></p>
+      <dl class="a-specs" id="aSpecs"></dl>
+      <ul class="a-points" id="aPoints"></ul>
+    </aside>
+    <div class="a-foot"><span id="aHint">드래그로 360° 회전 · 부품에 마우스를 올리면 분석 · Esc 전체 보기</span><button class="btn" id="aReset" data-i18n="a_reset">전체 보기</button></div>
   </div>
 </section>
 
@@ -549,15 +632,24 @@ code{font:400 12px var(--mono);background:#0e2a10;color:var(--crt-bright);paddin
       <p class="hint" data-i18n="o_crt_h">주사선과 화면 깜빡임입니다. 기기의 ‘동작 줄이기’가 켜져 있으면 설정과 상관없이 꺼집니다.</p>
     </div>
     <div class="group">
+      <h2><span data-i18n="o_sound">효과음</span></h2>
+      <div class="row" data-setting="sound">
+        <button class="btn" data-value="1" aria-pressed="true" data-i18n="on">켜기</button>
+        <button class="btn" data-value="0" aria-pressed="false" data-i18n="off">끄기</button>
+      </div>
+      <p class="hint" data-i18n="o_sound_h">메뉴, 게임, Architecture 분석 화면에서 나는 전자음입니다. 화면을 한 번 누르거나 키를 누른 뒤부터 들립니다.</p>
+    </div>
+    <div class="group">
       <h2><span data-i18n="o_keys">조작</span></h2>
       <div class="tbl"><table class="keys-tbl">
         <tbody>
           <tr><td data-i18n="k_move_k">W A S D · 방향키</td><td data-i18n="k_move">전진, 후진, 좌우 선회. 메뉴에서는 ↑ ↓로 고르고 Enter로 실행</td></tr>
           <tr><td>Space</td><td data-i18n="k_fire">레이저. Single에서는 클릭으로도 쏩니다. 2초 누르면 중간, 3초 넘게 누르고 떼면 강한 레이저</td></tr>
-          <tr><td data-i18n="k_drag_k">마우스</td><td data-i18n="k_drag">Single에서는 조준, Simulation에서는 드래그로 시점 회전</td></tr>
+          <tr><td data-i18n="k_drag_k">마우스</td><td data-i18n="k_drag">Single에서는 조준, Simulation과 Architecture에서는 드래그로 시점 회전</td></tr>
           <tr><td data-i18n="k_wheel_k">휠</td><td data-i18n="k_wheel">Simulation에서 확대와 축소</td></tr>
-          <tr><td>Esc · P</td><td data-i18n="k_esc">Single 일시정지. Setting에서는 Esc로 메뉴로 돌아감</td></tr>
-          <tr><td data-i18n="k_touch_k">터치</td><td data-i18n="k_touch">Single에서 화면 왼쪽을 끌어 이동, 오른쪽을 눌러 레이저</td></tr>
+          <tr><td>Shift</td><td data-i18n="k_boost">Single에서 부스터. 잠깐 빠르게 앞으로 달립니다</td></tr>
+          <tr><td>Esc · P</td><td data-i18n="k_esc">Single 일시정지. Architecture에서는 전체 보기, Setting에서는 메뉴로 돌아감</td></tr>
+          <tr><td data-i18n="k_touch_k">터치</td><td data-i18n="k_touch">Single에서 왼쪽 아래 패드로 이동, 오른쪽 A는 레이저, B는 부스터</td></tr>
         </tbody>
       </table></div>
       <p class="hint" data-i18n="o_keys_h">키보드 조작은 3D 화면을 한 번 누른 뒤에 됩니다.</p>

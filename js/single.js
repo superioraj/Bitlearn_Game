@@ -5,12 +5,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBitrunCharacter } from './bitrun-character.js';
+import { sound } from './sound.js';
 
 const MOVE = { forward: 4.6, back: 3.2, turn: 2.6 }; // m/s, m/s, rad/s
 const DAMAGE = [1, 4, 12];                           // what a bolt takes off: tap, charged 2 s, charged 3 s. It passes through enemies until it is spent
 const BOLT_RADIUS = [0.16, 0.26, 0.42];              // how fat each bolt is for hit tests
 const BOLT_HEIGHT = 0.7;                             // bolts level out at this height; hits are tested on the ground plane only
 const SPAWN = [26, 34], FOG = [18, 46];              // enemies appear out of the dark between these distances (m)
+const BOOST = { seconds: 0.9, cooldown: 3.2, speed: 2.1 }; // booster: a burst straight ahead at this multiple of walking speed, then a wait
 const BEST_KEY = 'bitrun-best';
 const GREEN = 0x7dff54, AMBER = 0xffb000, AMBER_BRIGHT = 0xffd27f;
 
@@ -35,7 +37,7 @@ const digitSpeed = v => 3.3 - v * 0.17;
 
 export function createSingleGame({ stage, loadModel, settings, strings, environment }) {
   const $ = s => stage.querySelector(s);
-  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), hint: $('#gHint'), banner: $('#gBanner') };
+  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), hint: $('#gHint'), banner: $('#gBanner'), pad: $('#gPad'), buttons: $('#gBtns'), a: $('#gA'), b: $('#gB'), boost: $('#gBoost'), boostBar: $('#gBoostBar') };
 
   // ---- scene: darkness, the ground of bits, and big bits adrift in the sky ----
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(0x020703, FOG[0], FOG[1]);
@@ -94,12 +96,12 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   const botShadow = new THREE.Mesh(blobGeo, MAT.shadow); botShadow.scale.set(1.25, 1, 0.8); botShadow.position.y = 0.012; scene.add(botShadow);
 
   // ---- state ----
-  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0, shake: 0 };
+  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0, shake: 0, boost: 0, boostWait: 0 };
   try { game.best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage: the best score lasts for this visit only */ }
   const enemies = [], keys = new Set();
   const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster(), aimPoint = new THREE.Vector3();
   let bot = null, botLod = -1, hasMouse = false, faceTimer = 0, fireId = null, hurtTimer = 0, shownScore = -1;
-  const stick = { id: null, x: 0, y: 0, f: 0, turn: 0 }, coarse = matchMedia('(pointer: coarse)').matches; // touch drag pad
+  const stick = { id: null, f: 0, turn: 0 }, coarse = matchMedia('(pointer: coarse)').matches; let touchMode = coarse; // touch: a direction pad at the lower left, A (laser) and B (booster) at the lower right
   const a1 = new THREE.Vector3(), a2 = new THREE.Vector3(), a3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
   const T = () => strings();
 
@@ -113,7 +115,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     el.text.textContent = st === 'over' ? s.result(game.wave, game.score, game.best) : st === 'loading' ? s.loading : s.intro;
     el.legend.hidden = st === 'over' || st === 'loading';
     el.button.textContent = st === 'over' ? s.again : st === 'paused' ? s.resume : s.start; el.button.hidden = st === 'loading';
-    el.hint.textContent = coarse ? s.hintTouch : s.hint; shownScore = -1; hud();
+    el.hint.textContent = touchMode ? s.hintTouch : s.hint; shownScore = -1; hud();
+    el.pad.hidden = el.buttons.hidden = !(touchMode && st === 'playing'); stage.classList.toggle('touch', touchMode);
   }
   function banner(text, seconds = 2) { el.banner.textContent = text; el.banner.hidden = false; game.bannerTimer = seconds; }
   function setFace(name, seconds) { if (!bot) return; bot.setFace(name); faceTimer = seconds || 0; }
@@ -127,7 +130,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   }
   function reset() {
     for (const e of enemies) scene.remove(e.obj); enemies.length = 0; bits.length = 0; bitMesh.count = 0;
-    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0, shake: 0 });
+    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0, shake: 0, boost: 0, boostWait: 0 });
     for (const r of groundMat.uniforms.ripples.value) r.z = -99;
     keys.clear(); releaseStick();
     if (bot) { bot.revive(); bot.dispose(); bot.setColors(settings.colors); bot.setHealth(3); bot.root.position.set(0, 0, 0); bot.root.rotation.y = 0; bot.setDrive(0, 0); bot.cancelCharge(); bot.setFace('ANGRY'); }
@@ -150,7 +153,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     for (let i = 0; i < (n >= 2 ? Math.min(6, Math.floor(n / 2)) : 0); i++) list.push('!');
     for (let i = 0; i < (n >= 4 ? Math.min(5, Math.floor((n - 2) / 2)) : 0); i++) list.push('?');
     for (let i = 0; i < (n >= 5 ? Math.min(4, Math.floor((n - 3) / 2)) : 0); i++) list.push('#');
-    game.toSpawn = list.sort(() => Math.random() - 0.5); game.spawnTimer = 0; banner(T().banner(n)); hud();
+    game.toSpawn = list.sort(() => Math.random() - 0.5); game.spawnTimer = 0; banner(T().banner(n)); hud(); sound.wave();
     // a wave comes from one side (the first two from straight ahead); from wave 4 from two sides and from wave 8 from three, and it arrives faster each time
     const sides = n >= 8 ? 3 : n >= 4 ? 2 : 1, first = game.heading + (Math.random() - 0.5) * (n <= 2 ? 0.6 : 6.28);
     game.swarms = Array.from({ length: sides }, (_, i) => first + i * 6.283 / sides + (Math.random() - 0.5) * 0.8);
@@ -176,23 +179,23 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     }));
   }
   function convert(en) { // the invader is a bit now: it turns green, sinks into the ground and sends a ripple through it
-    game.kills += 1; game.score += en.kind === 'digit' ? 20 : en.score; burst(en); ripple(en.x, en.z, 0.9);
+    game.kills += 1; game.score += en.kind === 'digit' ? 20 : en.score; burst(en); ripple(en.x, en.z, 0.9); sound.convert();
     setGlyph(en, Math.random() < 0.5 ? '0' : '1'); en.glyph.material = MAT.bit; en.shadow.visible = false; en.dying = 0.45; hud();
   }
   function hurt(en, bolt) {
     const dmg = Math.min(bolt.power, en.hp); en.hp -= dmg; bolt.power -= dmg; en.pop = 1; en.flash = 0.09;
     if (en.ch === '#') bolt.power = 0; // a hash is a wall: the bolt ends there
     if (en.kind === 'digit') { game.score += dmg * 10; if (en.hp > 0) { en.value = en.hp + 1; setGlyph(en, String(en.value)); en.speed = digitSpeed(en.value); } }
-    if (en.hp <= 0) convert(en); else hud();
+    if (en.hp <= 0) convert(en); else { hud(); sound.hit(); }
   }
   function damagePlayer() {
     if (game.invuln > 0 || game.state !== 'playing') return;
     game.health -= 1; game.invuln = 1.2; bot.hit(1); bot.setHealth(game.health); hud(); ripple(game.x, game.z, 0.6);
     stage.classList.add('hurt'); hurtTimer = 0.12;
     if (game.health <= 0) { // the last cell is gone: the robot breaks apart
-      bot.cancelCharge(); bot.setDrive(0, 0); bot.shatter(); game.overTimer = 2.6; game.shake = 0.5; ripple(game.x, game.z, 1.5);
+      bot.cancelCharge(); bot.setDrive(0, 0); bot.shatter(); game.overTimer = 2.6; game.shake = 0.5; game.boost = 0; ripple(game.x, game.z, 1.5); sound.crash();
       if (game.score > game.best) { game.best = game.score; try { localStorage.setItem(BEST_KEY, String(game.best)); } catch (e) { /* not kept this time */ } }
-    } else setFace('SURPRISED', 0.45);
+    } else { setFace('SURPRISED', 0.45); sound.hurt(); }
   }
   function segmentDistanceSq(ax, az, bx, bz, cx, cz) { const dx = bx - ax, dz = bz - az, len = dx * dx + dz * dz, t = len > 1e-9 ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / len)) : 0; const ex = ax + dx * t - cx, ez = az + dz * t - cz; return ex * ex + ez * ez; }
 
@@ -271,34 +274,49 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
 
   // ---- input ----
   const KEYMAP = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
+  const release = () => { if (game.state !== 'playing' || !bot) return; const bolt = bot.setTrigger(false); if (bolt) sound.shot(bolt.level); };
+  function boost() { // a burst straight ahead; it has to recharge before the next one
+    if (game.state !== 'playing' || !bot || bot.state.dead || game.boost > 0 || game.boostWait > 0) return;
+    game.boost = BOOST.seconds; game.boostWait = BOOST.cooldown; ripple(game.x, game.z, 0.5); sound.boost();
+  }
   stage.addEventListener('keydown', e => {
     if (e.code === 'Escape' || e.code === 'KeyP') { if (game.state === 'playing') pause(); return; }
     if (game.state !== 'playing') return;
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) bot.setTrigger(true); return; }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { if (!e.repeat) boost(); return; }
     const k = KEYMAP[e.code]; if (k) { e.preventDefault(); keys.add(k); }
   });
-  stage.addEventListener('keyup', e => { if (e.code === 'Space') { if (game.state === 'playing' && bot) bot.setTrigger(false); return; } const k = KEYMAP[e.code]; if (k) keys.delete(k); });
+  stage.addEventListener('keyup', e => { if (e.code === 'Space') { release(); return; } const k = KEYMAP[e.code]; if (k) keys.delete(k); });
   stage.addEventListener('blur', pause);
-  // mouse: aim and click. touch: dragging on the left half moves and turns, pressing the right half fires
-  const axis = d => { const a = Math.max(-1, Math.min(1, d / 48)); return Math.abs(a) < 0.22 ? 0 : a; };
-  function releaseStick() { stick.id = null; stick.f = stick.turn = 0; fireId = null; }
+  // mouse: aim and click
+  function releaseStick() { stick.id = null; stick.f = stick.turn = 0; fireId = null; for (const i of el.pad.querySelectorAll('i')) i.classList.remove('on'); el.pad.lastElementChild.style.transform = ''; el.a.classList.remove('on'); }
   stage.addEventListener('pointermove', e => {
-    if (e.pointerId === stick.id) { stick.f = axis(stick.y - e.clientY); stick.turn = axis(stick.x - e.clientX); return; }
-    const r = stage.getBoundingClientRect(); pointer.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); hasMouse = e.pointerType === 'mouse';
+    if (e.pointerType !== 'mouse') return;
+    const r = stage.getBoundingClientRect(); pointer.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); hasMouse = true;
   });
   stage.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse') { hasMouse = false; if (!touchMode) { touchMode = true; panel(); } return; } // a finger on the screen brings up the pad and the buttons
     if (game.state !== 'playing' || e.button !== 0 || e.target.closest('button')) return;
     stage.focus({ preventScroll: true }); try { stage.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
-    const r = stage.getBoundingClientRect();
-    if (e.pointerType !== 'mouse' && stick.id === null && e.clientX - r.left < r.width * 0.5) { hasMouse = false; Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY, f: 0, turn: 0 }); return; }
-    if (e.pointerType !== 'mouse') hasMouse = false;
     fireId = e.pointerId; bot.setTrigger(true);
   });
-  for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, e => {
-    if (e.pointerId === stick.id) { stick.id = null; stick.f = stick.turn = 0; return; }
-    if (fireId !== null && e.pointerId !== fireId) return;
-    fireId = null; if (game.state === 'playing' && bot) bot.setTrigger(false);
-  });
+  for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, e => { if (e.pointerType !== 'mouse' || fireId !== e.pointerId) return; fireId = null; release(); });
+  // touch pad: where the thumb is from the centre gives forward/back and the turn, so sliding between directions works
+  function padMove(e) {
+    const r = el.pad.getBoundingClientRect(), dx = (e.clientX - r.left - r.width / 2) / (r.width / 2), dy = (e.clientY - r.top - r.height / 2) / (r.height / 2), len = Math.hypot(dx, dy) || 1, k = Math.min(1, len) / len;
+    const axis = d => Math.abs(d) < 0.28 ? 0 : Math.max(-1, Math.min(1, d * 1.35));
+    stick.f = axis(-dy); stick.turn = axis(-dx);
+    el.pad.querySelector('.u').classList.toggle('on', stick.f > 0); el.pad.querySelector('.d').classList.toggle('on', stick.f < 0); el.pad.querySelector('.l').classList.toggle('on', stick.turn > 0); el.pad.querySelector('.r').classList.toggle('on', stick.turn < 0);
+    el.pad.lastElementChild.style.transform = `translate(${dx * k * r.width * 0.3}px,${dy * k * r.height * 0.3}px)`;
+  }
+  el.pad.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (game.state !== 'playing') return; stick.id = e.pointerId; try { el.pad.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ } padMove(e); });
+  el.pad.addEventListener('pointermove', e => { if (e.pointerId === stick.id) padMove(e); });
+  for (const type of ['pointerup', 'pointercancel']) el.pad.addEventListener(type, e => { if (e.pointerId !== stick.id) return; const fire = fireId; releaseStick(); fireId = fire; if (fire !== null) el.a.classList.add('on'); });
+  el.a.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (game.state !== 'playing') return; fireId = e.pointerId; el.a.classList.add('on'); try { el.a.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ } bot.setTrigger(true); }); // A: laser, hold to charge
+  for (const type of ['pointerup', 'pointercancel']) el.a.addEventListener(type, e => { if (e.pointerId !== fireId) return; fireId = null; el.a.classList.remove('on'); release(); });
+  el.b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.b.classList.add('on'); boost(); });                                                                          // B: booster
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.b.addEventListener(type, () => el.b.classList.remove('on'));
+  for (const b of [el.a, el.b]) b.addEventListener('contextmenu', e => e.preventDefault());
   el.button.addEventListener('click', start);
 
   // ---- frame ----
@@ -313,8 +331,14 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
       game.invuln = Math.max(0, game.invuln - dt);
       const alive = !bot.state.dead, clamp1 = x => Math.max(-1, Math.min(1, x));
       const f = alive ? clamp1((keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick.f) : 0, turn = alive ? clamp1((keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0) + stick.turn) : 0;
-      if (alive) bot.setDrive(f, turn * (f ? 0.45 : 1)); // the legs show the same differential drive the body follows
-      game.speed += (f * (f > 0 ? MOVE.forward : MOVE.back) - game.speed) * Math.min(1, dt * 9);
+      if (alive) bot.setDrive(game.boost > 0 ? 1 : f, turn * (f || game.boost > 0 ? 0.45 : 1)); // the legs show the same differential drive the body follows
+      game.boostWait = Math.max(0, game.boostWait - dt);
+      const boosting = alive && game.boost > 0; if (boosting) game.boost = Math.max(0, game.boost - dt);
+      game.speed += ((boosting ? MOVE.forward * BOOST.speed : f * (f > 0 ? MOVE.forward : MOVE.back)) - game.speed) * Math.min(1, dt * (boosting ? 14 : 9));
+      if (boosting && bits.length < BITS - 2) for (let i = 0; i < 2; i++) { // sparks of the bit world trail behind
+        const side = (Math.random() - 0.5) * 1.5, bx = -Math.sin(game.heading), bz = -Math.cos(game.heading);
+        bits.push({ x: game.x + bx * 0.5 + Math.cos(game.heading) * side, y: 0.15 + Math.random() * 0.4, z: game.z + bz * 0.5 - Math.sin(game.heading) * side, vx: bx * 2, vy: 1 + Math.random() * 1.5, vz: bz * 2, age: 0, life: 0.35 + Math.random() * 0.25, spin: Math.random() * 6.28 });
+      }
       game.heading += turn * MOVE.turn * dt;
       game.x += Math.sin(game.heading) * game.speed * dt; game.z += Math.cos(game.heading) * game.speed * dt;
       bot.root.position.set(game.x, 0, game.z); bot.root.rotation.y = game.heading;
@@ -347,6 +371,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     }
     if (game.state !== 'paused') updateBits(dt);
     el.charge.style.width = (bot.state.trigger ? Math.min(100, bot.state.hold / 3 * 100) : 0) + '%';
+    el.boost.style.width = (1 - game.boostWait / BOOST.cooldown) * 100 + '%'; el.boostBar.classList.toggle('busy', game.boostWait > 0);
     // the world follows the robot: the ground plane, its shadow and the repeating sky
     groundMat.uniforms.time.value = game.time; groundMat.uniforms.player.value.set(game.x, game.z); ground.position.set(Math.round(game.x), 0, Math.round(game.z));
     botShadow.visible = settings.shadows && !bot.state.broken; botShadow.position.set(game.x, 0.012, game.z); botShadow.rotation.y = game.heading;
@@ -360,8 +385,10 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     camera.position.set(game.x - sx * 5.6, 3.3, game.z - cz * 5.6);
     if (game.shake > 0 && game.state !== 'paused') { game.shake = Math.max(0, game.shake - dt); const k = 0.22 * game.shake / 0.5; camera.position.x += (Math.random() - 0.5) * k; camera.position.y += (Math.random() - 0.5) * k; camera.position.z += (Math.random() - 0.5) * k; } // the screen shakes when the robot breaks
     camera.lookAt(game.x + sx * 6, 0.9, game.z + cz * 6);
+    const fov = baseFov + (game.boost > 0 ? 7 : 0); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 8 || 1); camera.updateProjectionMatrix(); } // the view widens while the booster burns
   }
-  function resize(w, h) { camera.aspect = w / h; camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
+  let baseFov = 50;
+  function resize(w, h) { camera.aspect = w / h; baseFov = camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
 
   panel();
   return { scene, camera, update, resize, enter, pause, relabel: panel, get state() { return game.state; }, get bot() { return bot; }, game, enemies };
