@@ -354,7 +354,7 @@ function start(saved) {
   let orbit = 0.75;
   function frame() {
     requestAnimationFrame(frame);
-    const dt = Math.min(clock.getDelta(), 0.05);
+    const dt = Math.min(Math.max(clock.getDelta(), 0), 0.05); // never backwards, never a long jump
     if (view === 'single') { if (game) { game.update(dt); draw(game.scene, game.camera, 14, 26); } return; } // in the game only nearby things are outlined
     if (view !== 'menu' && view !== 'simulation' && view !== 'architecture') return; // nothing to draw on the text screens
     const opening = view === 'menu' && intro.active;

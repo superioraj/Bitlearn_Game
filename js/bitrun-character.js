@@ -1,7 +1,7 @@
 // Bitrun TPS character runtime for Three.js (tested with three@0.170.0).
 // Drives the rig in bitrun_LOD*.glb without a physics engine: the cam, slot and
 // stance geometry are solved in closed form from the values stored in the GLB.
-// The weapon is the micro:bit itself: laser bolts leave the 5x5 LED matrix and fly like missiles.
+// The weapon is the micro:bit itself: laser bolts leave the 5x5 LED matrix as long, thin lines of light.
 //
 //   import { createBitrunCharacter } from './js/bitrun-character.js';
 //   const gltf = await new GLTFLoader().loadAsync('bitrun_LOD1.glb');
@@ -58,21 +58,12 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   const mixer = new THREE.AnimationMixer(root), actions = {};
   for (const clip of gltf.animations) { const a = mixer.clipAction(clip); a.clampWhenFinished = true; actions[clip.name] = a; }
 
-  // ---- laser bolts: short slices of light shaped like the LED matrix, launched like shots from a laser gun ----
-  function barsGeometry(cols, rows, len) { // one little bar per LED, merged into one mesh
-    const pos = [], idx = [], bar = new THREE.BoxGeometry(laser.ledSizeMm[0] / 1000, laser.ledSizeMm[1] / 1000, len), bp = bar.attributes.position, bi = bar.index;
-    for (const y of rows) for (const x of cols) {
-      const base = pos.length / 3;
-      for (let i = 0; i < bp.count; i++) pos.push(bp.getX(i) + x / 1000, bp.getY(i) + y / 1000, bp.getZ(i) - len / 2);
-      for (let i = 0; i < bi.count; i++) idx.push(bi.getX(i) + base);
-    }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.userData.len = len; return g;
-  }
-  const COLS = laser.ledColumnsMm, ROWS = laser.ledRowsMm;
-  const SHOTS = [ // sizes in metres at real scale; speed and size are multipliers
-    { name: 'normal', geo: barsGeometry(COLS.slice(1, 4), ROWS.slice(1, 4), 0.05), size: 1, speed: 1, power: 1, trail: [0.011, 0.035], flare: 0.05, recoil: 0.55, flash: 1 },
-    { name: 'medium', geo: barsGeometry(COLS, ROWS, 0.06), size: 1.15, speed: 1.15, power: 2, trail: [0.019, 0.045], flare: 0.075, recoil: 1.3, flash: 1.3 },
-    { name: 'strong', geo: barsGeometry(COLS, ROWS, 0.075), size: 1.9, speed: 1.35, power: 4, trail: [0.019, 0.06], flare: 0.095, recoil: 2.8, flash: 1.8 }
+  // ---- laser bolts: a long, thin, white-hot line in a sheath of the LED colour, with a flare at its tip.
+  //      Seen from behind, a bolt flying away is strongly foreshortened, so it has to be metres long to read as a beam and not as a missile. ----
+  const SHOTS = [ // sizes in metres at real scale; speed is a multiplier. len: the line; core, sheath: their radii; trail: the faint tail behind
+    { name: 'normal', len: 0.38, core: 0.0022, sheath: 0.0056, trail: 0.16, flare: 0.05, spark: 1, speed: 1, power: 1, recoil: 0.55, flash: 1 },
+    { name: 'medium', len: 0.50, core: 0.0036, sheath: 0.0092, trail: 0.22, flare: 0.095, spark: 1.5, speed: 1.1, power: 2, recoil: 1.3, flash: 1.3 },
+    { name: 'strong', len: 0.66, core: 0.0058, sheath: 0.0142, trail: 0.30, flare: 0.16, spark: 2.6, speed: 1.25, power: 4, recoil: 2.8, flash: 1.8 }
   ];
   // soft flare: a round glow with a faint horizontal streak, tinted with the LED colour
   function flareTexture() {
@@ -84,25 +75,31 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
   const flareMap = flareTexture(), flareMat = opacity => new THREE.SpriteMaterial({ map: flareMap, color: ledColor, transparent: true, opacity, depthWrite: false, toneMapped: false });
-  const boltMat = new THREE.MeshBasicMaterial({ color: ledColor, toneMapped: false });
-  const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ledColor).lerp(new THREE.Color(0xffffff), 0.6), toneMapped: false });
-  const trailMat = new THREE.MeshBasicMaterial({ color: ledColor, transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-  const boltFlareMats = [flareMat(0.42), flareMat(0.5), flareMat(0.6)], tinted = [boltMat, trailMat, ...boltFlareMats];
-  const trailGeo = new THREE.CylinderGeometry(0.5, 0, 1, 8, 1, true); trailGeo.rotateX(Math.PI / 2); trailGeo.translate(0, 0, -0.5); // a tail that tapers to a point behind the bolt
+  // light is not inked: none of these write depth, so the outline pass of a cel-shaded game leaves the beam alone
+  const light = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false });
+  const WHITE = new THREE.Color(0xffffff), coreColor = hex => new THREE.Color(hex).lerp(WHITE, 0.82);
+  const boltMat = light(ledColor, 0.55), haloMat = light(ledColor, 0.15), coreMat = light(coreColor(ledColor), 1), trailMat = light(ledColor, 0.26); trailMat.side = THREE.DoubleSide;
+  const boltFlareMats = [flareMat(0.5), flareMat(0.6), flareMat(0.72)], tinted = [boltMat, haloMat, trailMat, ...boltFlareMats];
+  const lineGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false); lineGeo.rotateX(Math.PI / 2); lineGeo.translate(0, 0, -0.5);       // radius 1, from the tip (z = 0) back to z = -1
+  const trailGeo = new THREE.CylinderGeometry(1, 0, 1, 8, 1, true); trailGeo.rotateX(Math.PI / 2); trailGeo.translate(0, 0, -0.5);        // a tail that tapers to a point behind the line
   const sphereGeo = new THREE.SphereGeometry(1, 14, 10), bolts = [], sparks = [];
   function spawnBolt(shot, level) {
     const parent = projectileParent || root.parent; if (!parent) return null; // bolts fly in world space, beside the robot in the scene
-    const kind = SHOTS[level], len = kind.geo.userData.len, object = new THREE.Group(), head = new THREE.Mesh(kind.geo, boltMat), trail = new THREE.Mesh(trailGeo, trailMat);
-    object.name = 'laser_bolt_' + kind.name; trail.position.z = -len; trail.scale.set(kind.trail[0], kind.trail[0], 0.0001); object.add(head, trail);
-    if (level === 2) { const core = new THREE.Mesh(sphereGeo, coreMat); core.scale.set(0.0085, 0.0085, 0.02); core.position.z = -0.012; object.add(core); }
-    if (flareMap) { const flare = new THREE.Sprite(boltFlareMats[level]); flare.scale.setScalar(kind.flare); flare.position.z = -len * 0.3; object.add(flare); }
+    const kind = SHOTS[level], object = new THREE.Group(), core = new THREE.Mesh(lineGeo, coreMat), sheath = new THREE.Mesh(lineGeo, boltMat), halo = new THREE.Mesh(lineGeo, haloMat), trail = new THREE.Mesh(trailGeo, trailMat);
+    object.name = 'laser_bolt_' + kind.name; core.renderOrder = 3; sheath.renderOrder = 2; halo.renderOrder = 1; object.add(halo, sheath, core, trail);
+    if (flareMap) { const flare = new THREE.Sprite(boltFlareMats[level]); flare.scale.setScalar(kind.flare); flare.renderOrder = 4; object.add(flare); }
     object.traverse(o => { o.frustumCulled = false; if (layer) o.layers.set(layer); });
     tmp.crossVectors(UP, shot.direction); if (tmp.lengthSq() < 1e-6) tmp.set(1, 0, 0); tmp.normalize(); tmp2.crossVectors(shot.direction, tmp);
-    object.quaternion.setFromRotationMatrix(tmpM.makeBasis(tmp, tmp2, shot.direction)); object.scale.setScalar(scale * kind.size);
-    object.position.copy(shot.origin).addScaledVector(shot.direction, len * scale * kind.size); parent.add(object);
-    const top = boltSpeed * kind.speed, bolt = { object, trail, position: object.position, previous: object.position.clone(), direction: shot.direction.clone(), level, kind: kind.name, power: kind.power, top, speed: top * 0.55, age: 0, life: boltRange / top, alive: true, inCone: shot.inCone,
-      hit(point) { if (!bolt.alive) return; if (point) object.position.copy(point); bolt.alive = false; spark(object.position, kind.size); } };
-    bolts.push(bolt); return bolt;
+    object.quaternion.setFromRotationMatrix(tmpM.makeBasis(tmp, tmp2, shot.direction)); object.scale.setScalar(scale);
+    object.position.copy(shot.origin); parent.add(object); // the tip starts at the LED matrix and the line grows out of it
+    const top = boltSpeed * kind.speed, bolt = { object, position: object.position, previous: object.position.clone(), direction: shot.direction.clone(), level, kind: kind.name, power: kind.power, top, speed: top * 0.7, age: 0, run: 0, life: boltRange / top, alive: true, inCone: shot.inCone,
+      stretch() { // the line is as long as the way it has come, up to its full length; the faint tail follows
+        const len = Math.max(0.002, Math.min(kind.len, bolt.run / scale)), tail = Math.max(0.0001, Math.min(kind.trail, bolt.run / scale - len));
+        core.scale.set(kind.core, kind.core, len); sheath.scale.set(kind.sheath, kind.sheath, len); halo.scale.set(kind.sheath * 1.8, kind.sheath * 1.8, len * 1.03);
+        trail.position.z = -len; trail.scale.set(kind.sheath, kind.sheath, tail); trail.visible = tail > 0.001;
+      },
+      hit(point) { if (!bolt.alive) return; if (point) object.position.copy(point); bolt.alive = false; spark(object.position, kind.spark); } };
+    bolt.stretch(); bolts.push(bolt); return bolt;
   }
   function spark(at, size) { // small flash where a bolt ends
     const parent = projectileParent || root.parent; if (!parent) return;
@@ -112,9 +109,8 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     for (let i = bolts.length - 1; i >= 0; i--) {
       const b = bolts[i];
       if (b.alive) {
-        b.age += dt; b.speed = b.top * (0.55 + 0.45 * Math.min(1, b.age / 0.15)); // leaves a little slower, then kicks up to full speed
-        b.previous.copy(b.position); b.position.addScaledVector(b.direction, b.speed * dt);
-        b.trail.scale.z = SHOTS[b.level].trail[1] * Math.min(1, b.age / 0.12);
+        b.age += dt; b.speed = b.top * (0.7 + 0.3 * Math.min(1, b.age / 0.08)); // leaves a little slower, then is at full speed almost at once
+        b.previous.copy(b.position); b.position.addScaledVector(b.direction, b.speed * dt); b.run += b.speed * dt; b.stretch();
         if (b.age >= b.life) b.alive = false;
       }
       if (!b.alive) { b.object.removeFromParent(); bolts.splice(i, 1); }
@@ -126,6 +122,28 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   const faceFlare = flareMap ? new THREE.Sprite(flareMat(0)) : null; if (faceFlare) { faceFlare.position.z = 0.006; faceFlare.visible = false; laserSocket.add(faceFlare); tinted.push(faceFlare.material); }
   const glow = chargeLight ? new THREE.PointLight(ledColor, 0, 0.4 * scale, 2) : null; if (glow) { glow.position.z = 0.02; laserSocket.add(glow); }
   tinted.push(orb.material);
+  // glare: long thin rays through a bright centre, the look of a light too strong for the lens. It grows with the charge and shows round the robot's outline from behind.
+  function glareTexture() {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.translate(128, 128);
+    for (const [angle, reach, thin, alpha] of [[0, 128, 0.016, 0.95], [Math.PI / 2, 128, 0.016, 0.95], [Math.PI / 4, 84, 0.02, 0.55], [-Math.PI / 4, 84, 0.02, 0.55]]) {
+      g.save(); g.rotate(angle); g.scale(1, thin); const ray = g.createRadialGradient(0, 0, 0, 0, 0, reach); ray.addColorStop(0, `rgba(255,255,255,${alpha})`); ray.addColorStop(0.5, `rgba(255,255,255,${alpha * 0.35})`); ray.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = ray; g.beginPath(); g.arc(0, 0, reach, 0, TAU); g.fill(); g.restore();
+    }
+    const core = g.createRadialGradient(0, 0, 0, 0, 0, 30); core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.35, 'rgba(255,255,255,0.5)'); core.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = core; g.beginPath(); g.arc(0, 0, 30, 0, TAU); g.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  function ringTexture() { // a thin circle: it runs outward each time the charge reaches the next strength
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.shadowColor = '#fff'; g.shadowBlur = 8; g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 50, 0, TAU); g.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  const glareColor = hex => new THREE.Color(hex).lerp(WHITE, 0.35);
+  const fxSprite = (map, color) => { if (!map) return null; const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, color, transparent: true, opacity: 0, depthWrite: false, toneMapped: false })); sp.position.z = 0.008; sp.visible = false; laserSocket.add(sp); return sp; };
+  const glare = fxSprite(glareTexture(), glareColor(ledColor)), ring = fxSprite(ringTexture(), glareColor(ledColor));
+  // motes: small lights drawn in towards the LED matrix while the laser gathers, faster and thicker the longer it is held
+  const motes = flareMap ? Array.from({ length: 12 }, () => { const sp = new THREE.Sprite(flareMat(0)); sp.visible = false; laserSocket.add(sp); tinted.push(sp.material); return { sp, t: 1, dir: new THREE.Vector3(), reach: 0, life: 0.4, size: 0.01 }; }) : [];
+  let ringT = -1, ringLevel = 0;
 
   function drawFace(rows) {
     for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const o = (r * 8 + c) * 4, on = rows[r][c] === '1' ? 255 : 0; ledData[o] = ledData[o + 1] = ledData[o + 2] = on; ledData[o + 3] = 255; }
@@ -153,7 +171,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   function setColors(map) { for (const [part, hex] of Object.entries(map)) if (colorSlots[part]) colorSlots[part].color.set(hex); setHealth(state.health); }
   function getColors() { const out = {}; for (const [k, m] of Object.entries(colorSlots)) out[k] = '#' + m.color.getHexString(); return out; }
   function setTeamColor(hex) { setColor('all', hex); }
-  function setLedColor(hex) { ledMat.emissive.set(hex); for (const m of tinted) m.color.set(hex); coreMat.color.set(hex).lerp(new THREE.Color(0xffffff), 0.6); if (glow) glow.color.set(hex); }
+  function setLedColor(hex) { ledMat.emissive.set(hex); for (const m of tinted) m.color.set(hex); coreMat.color.copy(coreColor(hex)); if (glow) glow.color.set(hex); for (const sp of [glare, ring]) if (sp) sp.material.color.copy(glareColor(hex)); }
   function setDrive(forward, turn = 0) { // differential drive: turn > 0 steers left
     const l = Math.max(-1, Math.min(1, forward - turn)), r = Math.max(-1, Math.min(1, forward + turn));
     state.tgtL = l * maxRevPerSec; state.tgtR = r * maxRevPerSec;
@@ -308,9 +326,26 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     ledMat.emissiveIntensity = 1.6 + 2.6 * Math.min(1, state.flash) + (gathering ? 0.9 * state.charge + (full ? 1.3 * pulse : 0) : 0);
     // gathering ball and flare on the LED face
     const c = gathering ? state.charge : 0, f = Math.min(1, state.flash);
-    orb.visible = c > 0; if (orb.visible) orb.scale.setScalar((0.001 + 0.0032 * c) * (full ? 1 + 0.15 * pulse : 1)); // small enough to leave the LED meter readable
-    if (faceFlare) { faceFlare.visible = c > 0 || f > 0.02; faceFlare.scale.setScalar(0.02 + 0.07 * c + 0.05 * f + (full ? 0.012 * pulse : 0)); faceFlare.material.opacity = Math.min(0.62, 0.12 + 0.34 * c + 0.4 * f + (full ? 0.08 * pulse : 0)); }
-    if (glow) glow.intensity = 0.55 * c * c + (full ? 0.25 * pulse : 0) + 0.9 * f;
+    orb.visible = c > 0; if (orb.visible) orb.scale.setScalar((0.0014 + 0.0052 * c) * (full ? 1 + 0.2 * pulse : 1));
+    if (faceFlare) { faceFlare.visible = c > 0 || f > 0.02; faceFlare.scale.setScalar(0.03 + 0.19 * c + 0.07 * f + (full ? 0.03 * pulse : 0)); faceFlare.material.opacity = Math.min(0.9, 0.18 + 0.5 * c + 0.45 * f + (full ? 0.12 * pulse : 0)); }
+    if (glare) { // the rays: short at first, long at full strength, turning; they leap once more as the shot leaves
+      glare.visible = c > 0.04 || f > 0.05; const size = 0.04 + 0.36 * c * c + 0.14 * f + (full ? 0.06 * pulse : 0);
+      glare.scale.set(size, size, 1); glare.material.rotation = state.time * (full ? 1.7 : 0.5); glare.material.opacity = Math.min(1, 0.15 + 0.75 * c + 0.6 * f);
+    }
+    if (ring) { // a ring runs out when the charge reaches medium, and a wider one at full
+      if (!gathering) ringLevel = 0; else if (state.level > ringLevel) { ringLevel = state.level; ringT = 0; }
+      if (ringT >= 0) { ringT += dt / 0.34; if (ringT >= 1) ringT = -1; }
+      ring.visible = ringT >= 0; if (ring.visible) { ring.scale.setScalar(0.03 + (ringLevel === 2 ? 0.46 : 0.3) * ringT); ring.material.opacity = 0.9 * (1 - ringT); }
+    }
+    for (const m of motes) {
+      if (m.t >= 1) { // waiting: the fuller the charge, the sooner the next one sets off
+        if (c < 0.05 || Math.random() > (0.2 + 0.8 * c) * dt * 34) { m.sp.visible = false; continue; }
+        m.t = 0; m.dir.set(Math.random() * 2 - 1, Math.random() * 1.6 - 0.6, Math.random() * 1.3 - 0.3).normalize(); m.reach = 0.05 + 0.08 * Math.random(); m.life = 0.5 - 0.26 * c; m.size = 0.007 + 0.011 * Math.random();
+      }
+      m.t = Math.min(1, m.t + dt / m.life); const left = 1 - m.t;
+      m.sp.visible = true; m.sp.position.copy(m.dir).multiplyScalar(m.reach * left * left + 0.004); m.sp.scale.setScalar(m.size * (0.45 + 0.55 * left)); m.sp.material.opacity = Math.min(1, m.t * 5) * (0.4 + 0.6 * c); // falls in faster and faster, shrinking
+    }
+    if (glow) glow.intensity = 0.9 * c * c + (full ? 0.45 * pulse : 0) + 0.9 * f;
   }
 
   const move = { forward: 0, yaw: 0, speed: 0 };

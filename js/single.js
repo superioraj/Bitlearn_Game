@@ -10,7 +10,8 @@ import { fx } from './fx.js';
 
 const MOVE = { forward: 4.6, back: 3.2, turn: 2.6 }; // m/s, m/s, rad/s
 const DAMAGE = [1, 4, 12];                           // what a bolt takes off: tap, charged 2 s, charged 3 s. It passes through enemies until it is spent
-const BOLT_RADIUS = [0.16, 0.26, 0.42];              // how fat each bolt is for hit tests
+const BOLT_RADIUS = [0.2, 0.32, 0.5];                // how fat each bolt is for hit tests
+const AIM = 18;                                      // the laser is aimed at the point this far ahead on the sight line (m)
 const BOLT_HEIGHT = 0.7;                             // bolts level out at this height; hits are tested on the ground plane only
 const SPAWN = [26, 34], FOG = [18, 46];              // enemies appear out of the dark between these distances (m)
 const RADAR_RANGE = 38;                               // metres from the robot to the rim of the radar; invaders appear at 26 to 34 m
@@ -39,9 +40,9 @@ const digitSpeed = v => 3.3 - v * 0.17;
 
 export function createSingleGame({ stage, loadModel, settings, strings, environment }) {
   const $ = s => stage.querySelector(s);
-  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), keys: $('#gKeys'), hint: $('#gHint'), banner: $('#gBanner'), pad: $('#gPad'), buttons: $('#gBtns'), a: $('#gA'), b: $('#gB'), boost: $('#gBoost'), boostBar: $('#gBoostBar'), radar: $('#gRadar') };
+  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), keys: $('#gKeys'), hint: $('#gHint'), banner: $('#gBanner'), pad: $('#gPad'), buttons: $('#gBtns'), a: $('#gA'), b: $('#gB'), boost: $('#gBoost'), aim: $('#gAim'), boostBar: $('#gBoostBar'), radar: $('#gRadar') };
 
-  // ---- scene: darkness, the ground of bits, and big bits adrift in the sky ----
+  // ---- scene: darkness, the ground of bits, and a night sky of bits ----
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(0x020703, FOG[0], FOG[1]);
   scene.environment = environment; scene.environmentIntensity = 0.35;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
@@ -83,26 +84,87 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     GEO[ch] = mergeGeometries(boxes);
   }
   const lit = color => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.55 });
-  const MAT = { digit: lit(AMBER), symbol: lit(AMBER_BRIGHT), flash: new THREE.MeshBasicMaterial({ color: 0xffffff }), bit: new THREE.MeshBasicMaterial({ color: GREEN }), sky: new THREE.MeshBasicMaterial({ color: 0x1b6a1c, fog: false }), shadow: new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.7, depthWrite: false }) };
+  const MAT = { digit: lit(AMBER), symbol: lit(AMBER_BRIGHT), flash: new THREE.MeshBasicMaterial({ color: 0xffffff }), bit: new THREE.MeshBasicMaterial({ color: GREEN }), shadow: new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.7, depthWrite: false }) };
   const blobGeo = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
 
-  // sky: large 0s and 1s drift overhead. The field repeats every 240 m, so it follows the robot for ever.
+  // ---- sky: the 0s and 1s of the bit world as a night sky. Small digits and single-pixel points stand all round at one distance, like stars:
+  //      each breathes at its own pace and glints now and then, a denser band crosses the sky, and sometimes a bit falls across it.
+  //      Every one is drawn on the pixel grid (a digit is 5 x 7 pixels), so the digits keep their shape while the view turns. ----
   let seed = 20270102; const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const SKY = 240, skyBits = [];
-  for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(GEO[rand() < 0.5 ? 0 : 1], MAT.sky); const b = { m, x: rand() * SKY, z: rand() * SKY, y: 7 + rand() * 30, s: 3 + rand() * 7, spin: (rand() - 0.5) * 0.5, a: rand() * 6.28 }; m.frustumCulled = false; scene.add(m); skyBits.push(b); }
+  const FAR = 170, TINTS = [0x4fd636, 0x7dff54, 0xc6ffa0, 0xf1ffe6].map(hex => new THREE.Color(hex)), DEG = Math.PI / 180;
+  const skyUniforms = { time: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, px: { value: 1 } };
+  const rowBits = [0, 1].map(d => `if (kind ${d ? '>' : '<'} .5) { ${FONT[d].map((row, i) => `if (row < ${i}.5) return ${parseInt(row, 2)}.;`).join(' ')} }`).join(' ');
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: skyUniforms, depthWrite: false, fog: false,
+    vertexShader: `
+      attribute vec4 look; // size in world pixels; kind (0 or 1: that digit, 2: a point); brightness; phase
+      attribute float pace; attribute vec3 tint; uniform vec2 res; uniform float px;
+      varying vec4 vLook; varying float vPace; varying vec3 vTint;
+      void main() {
+        vLook = look; vPace = pace; vTint = tint;
+        vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+        vec2 at = floor((p.xy / p.w * .5 + .5) * res) + .5 * mod(look.x, 2.); // onto the pixel grid
+        p.xy = (at / res * 2. - 1.) * p.w; gl_Position = p; gl_PointSize = look.x * px;
+      }`,
+    fragmentShader: `
+      uniform float time; varying vec4 vLook; varying float vPace; varying vec3 vTint;
+      float rowBits(float kind, float row) { ${rowBits} return 0.; }
+      void main() {
+        float breathe = .6 + .4 * sin(time * vPace + vLook.w);                            // a slow rise and fall
+        float glint = pow(max(0., sin(time * vPace * .31 + vLook.w * 1.7)), 70.);         // now and then a sparkle
+        float on;
+        if (vLook.y > 1.5) { vec2 d = abs(floor(gl_PointCoord * 3.) - 1.); float m = d.x + d.y; on = m < .5 ? 1. : m < 1.5 ? glint * .75 : 0.; } // one pixel; a small cross while it sparkles
+        else { vec2 c = floor(gl_PointCoord * 8.); if (c.x < 1. || c.x > 5. || c.y > 6.) discard; on = mod(floor(rowBits(vLook.y, c.y) / exp2(5. - c.x)), 2.); }
+        float v = on * (vLook.z * breathe + glint * (.45 + vLook.z));
+        if (v < .035) discard;
+        gl_FragColor = vec4(vTint * min(v, 1.25), 1.);
+      }`
+  });
+  function skyPoints(list) { // list: [azimuth, elevation (radians), size, kind, brightness, tint, pace]
+    const n = list.length, position = new Float32Array(n * 3), look = new Float32Array(n * 4), pace = new Float32Array(n), tint = new Float32Array(n * 3);
+    list.forEach(([az, el, size, kind, bright, t, speed], i) => {
+      position.set([Math.cos(el) * Math.sin(az) * FAR, Math.sin(el) * FAR, Math.cos(el) * Math.cos(az) * FAR], i * 3);
+      look.set([size, kind, bright, rand() * 6.2832], i * 4); pace[i] = speed; tint.set([TINTS[t].r, TINTS[t].g, TINTS[t].b], i * 3);
+    });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('look', new THREE.BufferAttribute(look, 4)); g.setAttribute('pace', new THREE.BufferAttribute(pace, 1)); g.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
+    const points = new THREE.Points(g, skyMat); points.frustumCulled = false; return points;
+  }
+  const starList = [], shade = bright => bright > 0.62 ? (rand() < 0.35 ? 3 : 2) : bright > 0.34 ? (rand() < 0.3 ? 2 : 1) : rand() < 0.55 ? 1 : 0; // the brighter, the paler; faint ones stay deep green
+  for (let i = 0; i < 320; i++) { const bright = 0.14 + 0.7 * rand() * rand(); starList.push([rand() * 6.2832, (0.8 + 40 * Math.pow(rand(), 1.5)) * DEG, 8, rand() < 0.5 ? 0 : 1, bright, shade(bright), 0.5 + rand() * 1.9]); } // the digits, 5 x 7 pixels each
+  for (let i = 0; i < 620; i++) { const bright = 0.1 + 0.8 * Math.pow(rand(), 2.2); starList.push([rand() * 6.2832, (0.5 + 44 * Math.pow(rand(), 1.3)) * DEG, 3, 2, bright, shade(bright), 0.6 + rand() * 2.4]); }                                                            // single points
+  for (let i = 0; i < 420; i++) { // the band: points gathered along a tilted circle round the sky
+    const u = rand() * 6.2832, off = (rand() + rand() + rand() - 1.5) * 9 * DEG, tilt = 27 * DEG, x = Math.cos(off) * Math.cos(u), y0 = Math.sin(off), z0 = Math.cos(off) * Math.sin(u), y = y0 * Math.cos(tilt) + z0 * Math.sin(tilt), z = z0 * Math.cos(tilt) - y0 * Math.sin(tilt);
+    if (y > 0.01) starList.push([Math.atan2(x, z), Math.asin(y), 3, 2, 0.08 + 0.3 * rand() * rand(), rand() < 0.5 ? 1 : 0, 0.4 + rand() * 1.6]);
+  }
+  const skyField = new THREE.Group(), stars = skyPoints(starList); skyField.add(stars); scene.add(skyField);
+  // a falling bit: a bright digit with a dotted tail, every few seconds somewhere in the sky
+  const TAIL = 14, fall = { points: skyPoints(Array.from({ length: TAIL }, (_, i) => [0, 0, i ? 3 : 8, i ? 2 : 1, 0, i ? 2 : 3, 0])), t: -1, wait: 2.5, az: 0, el: 0, daz: 0, del: 0 };
+  { const look = fall.points.geometry.attributes.look; for (let i = 0; i < TAIL; i++) look.setW(i, Math.PI / 2); } // no breathing, no sparkle: its brightness is set by hand
+  skyField.add(fall.points);
+  function updateFall(dt) {
+    const g = fall.points.geometry, pos = g.attributes.position, look = g.attributes.look, LIFE = 0.95, GAP = 0.028;
+    if (fall.t < 0) { if ((fall.wait -= dt) > 0) return; Object.assign(fall, { t: 0, az: Math.random() * 6.2832, el: (9 + Math.random() * 20) * DEG, daz: (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.25), del: -(0.08 + Math.random() * 0.12) }); look.setY(0, Math.random() < 0.5 ? 0 : 1); }
+    fall.t += dt;
+    for (let i = 0; i < TAIL; i++) {
+      const t = fall.t - i * GAP, k = t / LIFE, az = fall.az + fall.daz * t, el = Math.max(0.01, fall.el + fall.del * t);
+      pos.setXYZ(i, Math.cos(el) * Math.sin(az) * FAR, Math.sin(el) * FAR, Math.cos(el) * Math.cos(az) * FAR);
+      look.setZ(i, t < 0 || k > 1 ? 0 : (i ? 0.75 * (1 - i / TAIL) : 1.15) * Math.sqrt(Math.sin(Math.PI * k))); // fades in, burns, fades out; the tail thins towards its end
+    }
+    pos.needsUpdate = look.needsUpdate = true;
+    if (fall.t > LIFE + TAIL * GAP) { fall.t = -1; fall.wait = 4 + Math.random() * 7; }
+  }
 
   // bits that fly out of a converted invader and sink into the ground
   const BITS = 320, bitMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(UNIT * 0.8, UNIT * 0.8, UNIT * 0.8), MAT.bit, BITS), bits = [];
   bitMesh.frustumCulled = false; bitMesh.count = 0; scene.add(bitMesh);
-  const reticle = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff3038, transparent: true, opacity: 0.95, depthWrite: false, fog: false })); reticle.visible = false; scene.add(reticle);
   const botShadow = new THREE.Mesh(blobGeo, MAT.shadow); botShadow.scale.set(1.25, 1, 0.8); botShadow.position.y = 0.012; scene.add(botShadow);
 
   // ---- state ----
-  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0, shake: 0, boost: 0, boostWait: 0 };
+  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0, shake: 0, knock: -1, skyTime: 0, turnRate: 0, boost: 0, boostWait: 0 }; // knock: seconds into the small shake of a hit (-1: none)
   try { game.best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage: the best score lasts for this visit only */ }
   const enemies = [], keys = new Set();
-  const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster(), aimPoint = new THREE.Vector3();
-  let bot = null, botLod = -1, hasMouse = false, faceTimer = 0, fireId = null, hurtTimer = 0, shownScore = -1;
+  const aimPoint = new THREE.Vector3(), sight = { shown: false, top: -1, lock: false, locked: false }; // the sight in the middle of the screen: the laser goes there
+  let bot = null, botLod = -1, faceTimer = 0, fireId = null, hurtTimer = 0, shownScore = -1;
   const stick = { id: null, f: 0, turn: 0 }, coarse = matchMedia('(pointer: coarse)').matches; let touchMode = coarse; // touch: a direction pad at the lower left, A (laser) and B (booster) at the lower right
   const a1 = new THREE.Vector3(), a2 = new THREE.Vector3(), a3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
   const T = () => strings();
@@ -133,7 +195,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   }
   function reset() {
     for (const e of enemies) scene.remove(e.obj); enemies.length = 0; bits.length = 0; bitMesh.count = 0;
-    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0, shake: 0, boost: 0, boostWait: 0 });
+    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0, shake: 0, knock: -1, turnRate: 0, boost: 0, boostWait: 0 }); camera.clearViewOffset();
     for (const r of groundMat.uniforms.ripples.value) r.z = -99;
     keys.clear(); releaseStick();
     if (bot) { bot.revive(); bot.dispose(); bot.setColors(settings.colors); bot.setHealth(3); bot.root.position.set(0, 0, 0); bot.root.rotation.y = 0; bot.setDrive(0, 0); bot.cancelCharge(); bot.setFace('ANGRY'); }
@@ -194,7 +256,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   function damagePlayer() {
     if (game.invuln > 0 || game.state !== 'playing') return;
     game.health -= 1; game.invuln = 1.2; bot.hit(1); bot.setHealth(game.health); hud(); ripple(game.x, game.z, 0.6);
-    stage.classList.add('hurt'); hurtTimer = 0.12;
+    stage.classList.add('hurt'); hurtTimer = 0.12; game.knock = 0; // the picture jumps two pixels and settles
     if (game.health <= 0) { // the last cell is gone: the robot breaks apart
       bot.cancelCharge(); bot.setDrive(0, 0); bot.shatter(); game.overTimer = 2.6; game.shake = 0.5; game.boost = 0; ripple(game.x, game.z, 1.5); sound.crash();
       if (game.score > game.best) { game.best = game.score; try { localStorage.setItem(BEST_KEY, String(game.best)); } catch (e) { /* not kept this time */ } }
@@ -313,12 +375,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   stage.addEventListener('blur', pause);
   // mouse: aim and click
   function releaseStick() { stick.id = null; stick.f = stick.turn = 0; fireId = null; for (const i of el.pad.querySelectorAll('i')) i.classList.remove('on'); el.pad.lastElementChild.style.transform = ''; el.a.classList.remove('on'); }
-  stage.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'mouse') return;
-    const r = stage.getBoundingClientRect(); pointer.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); hasMouse = true;
-  });
   stage.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'mouse') { hasMouse = false; if (!touchMode) { touchMode = true; panel(); } return; } // a finger on the screen brings up the pad and the buttons
+    if (e.pointerType !== 'mouse') { if (!touchMode) { touchMode = true; panel(); } return; } // a finger on the screen brings up the pad and the buttons
     if (game.state !== 'playing' || e.button !== 0 || e.target.closest('button')) return;
     stage.focus({ preventScroll: true }); try { stage.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
     fireId = e.pointerId; bot.setTrigger(true);
@@ -362,7 +420,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
         const side = (Math.random() - 0.5) * 1.5, bx = -Math.sin(game.heading), bz = -Math.cos(game.heading);
         bits.push({ x: game.x + bx * 0.5 + Math.cos(game.heading) * side, y: 0.15 + Math.random() * 0.4, z: game.z + bz * 0.5 - Math.sin(game.heading) * side, vx: bx * 2, vy: 1 + Math.random() * 1.5, vz: bz * 2, age: 0, life: 0.35 + Math.random() * 0.25, spin: Math.random() * 6.28 });
       }
-      game.heading += turn * MOVE.turn * dt;
+      game.turnRate = Math.abs(turn) > Math.abs(game.turnRate) && turn * game.turnRate >= 0 ? game.turnRate + (turn - game.turnRate) * Math.min(1, dt * 7) : turn; // a turn builds up over a moment and stops dead: a tap nudges the sight, a held key swings it
+      game.heading += game.turnRate * MOVE.turn * dt;
       game.x += Math.sin(game.heading) * game.speed * dt; game.z += Math.cos(game.heading) * game.speed * dt;
       bot.root.position.set(game.x, 0, game.z); bot.root.rotation.y = game.heading;
       if (alive) {
@@ -370,26 +429,19 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
         else if (!enemies.length) { if (game.between <= 0) { game.between = 2.4; if (game.wave > 0 && game.health < 3) { game.health += 1; bot.setHealth(game.health); banner(T().clear, 2); hud(); } } if ((game.between -= dt) <= 0) nextWave(); }
       }
       updateEnemies(dt, alive);
-      // aim: the mouse points at the ground and a glyph near the cursor pulls the aim onto itself; without a mouse the nearest glyph in front is picked
+      // aim: one sight in the middle of the screen. The laser goes where the camera looks past the robot, so a shot lands where the sight is.
+      // Nothing is aimed for the player; the sight only lights up when something stands on the line.
+      sight.lock = false;
       if (alive) {
-        let aimed = false;
-        if (hasMouse) {
-          raycaster.setFromCamera(pointer, camera); const o = raycaster.ray.origin, d = raycaster.ray.direction; aimed = true;
-          if (d.y < -0.03) aimPoint.copy(o).addScaledVector(d, (BOLT_HEIGHT - o.y) / d.y); else aimPoint.set(o.x + d.x * 60, BOLT_HEIGHT, o.z + d.z * 60);
-          const far = Math.hypot(aimPoint.x - game.x, aimPoint.z - game.z); if (far > 44) { aimPoint.x = game.x + (aimPoint.x - game.x) * 44 / far; aimPoint.z = game.z + (aimPoint.z - game.z) * 44 / far; }
-          let snap = 1.8 * 1.8, hit = null; for (const en of enemies) { if (en.dying > 0) continue; const dsq = (en.x - aimPoint.x) ** 2 + (en.z - aimPoint.z) ** 2; if (dsq < snap) { snap = dsq; hit = en; } }
-          if (hit) aimPoint.set(hit.x, BOLT_HEIGHT, hit.z);
-        } else {
-          let best = 24 * 24; for (const en of enemies) { if (en.dying > 0 || en.blink > 0) continue; const ex = en.x - game.x, ez = en.z - game.z, dsq = ex * ex + ez * ez, ang = Math.atan2(ex, ez) - game.heading; if (dsq < best && Math.cos(ang) > 0.76) { best = dsq; aimPoint.set(en.x, BOLT_HEIGHT, en.z); aimed = true; } }
-        }
-        if (aimed) bot.aimAt(aimPoint); else bot.aim(0, 0);
-        reticle.visible = aimed && hasMouse; if (reticle.visible) { reticle.position.set(aimPoint.x, 0.03, aimPoint.z); reticle.material.color.set(bot.state.aimInCone ? 0xff3038 : 0x4f7a4a); }
-      } else reticle.visible = false;
+        const ax = Math.sin(game.camHeading), az = Math.cos(game.camHeading);
+        aimPoint.set(game.x + ax * AIM, BOLT_HEIGHT, game.z + az * AIM); bot.aimAt(aimPoint);
+        for (const en of enemies) { if (en.dying > 0 || en.blink > 0) continue; const ex = en.x - game.x, ez = en.z - game.z, along = ex * ax + ez * az; if (along > 0.6 && along < 44 && Math.abs(ex * az - ez * ax) < en.radius + BOLT_RADIUS[0]) { sight.lock = true; break; } }
+      }
     }
     bot.update(game.state === 'paused' ? 0 : dt);
     if (playing) {
       updateBolts();
-      if (game.overTimer > 0 && (game.overTimer -= dt) <= 0) { game.state = 'over'; reticle.visible = false; panel(); }
+      if (game.overTimer > 0 && (game.overTimer -= dt) <= 0) { game.state = 'over'; panel(); }
       if (shownScore !== game.score) hud();
     }
     if (game.state !== 'paused') updateBits(dt);
@@ -399,21 +451,35 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     // the world follows the robot: the ground plane, its shadow and the repeating sky
     groundMat.uniforms.time.value = game.time; groundMat.uniforms.player.value.set(game.x, game.z); ground.position.set(Math.round(game.x), 0, Math.round(game.z));
     botShadow.visible = settings.shadows && !bot.state.broken; botShadow.position.set(game.x, 0.012, game.z); botShadow.rotation.y = game.heading;
-    for (const b of skyBits) {
-      const x = game.x + ((b.x - game.x) % SKY + SKY * 1.5) % SKY - SKY / 2, z = game.z + ((b.z - game.z) % SKY + SKY * 1.5) % SKY - SKY / 2, edge = Math.max(Math.abs(x - game.x), Math.abs(z - game.z));
-      b.m.position.set(x, b.y + Math.sin(game.time * 0.3 + b.a) * 0.8, z); b.m.rotation.y = b.a + game.time * b.spin; b.m.scale.setScalar(b.s * Math.min(1, (SKY / 2 - edge) / 20)); // shrinks away where the field wraps
-    }
+    if (game.state !== 'paused') { game.skyTime += dt; updateFall(dt); }
+    skyUniforms.time.value = game.skyTime; skyField.position.set(game.x, 0, game.z); skyField.rotation.y = game.skyTime * 0.004; // the sky stays with the robot and turns very slowly
     // third-person camera: behind and above, looking over the robot at the ground ahead
-    let dh = game.heading - game.camHeading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); game.camHeading += dh * Math.min(1, dt * 6 || 1);
+    game.camHeading = game.heading; // the camera stays square behind the robot, so the sight in the middle is exactly where the laser goes
     const sx = Math.sin(game.camHeading), cz = Math.cos(game.camHeading);
     camera.position.set(game.x - sx * 5.6, 3.3, game.z - cz * 5.6);
     if (game.shake > 0 && game.state !== 'paused') { game.shake = Math.max(0, game.shake - dt); const k = 0.22 * game.shake / 0.5; camera.position.x += (Math.random() - 0.5) * k; camera.position.y += (Math.random() - 0.5) * k; camera.position.z += (Math.random() - 0.5) * k; } // the screen shakes when the robot breaks
     camera.lookAt(game.x + sx * 6, 0.9, game.z + cz * 6);
+    if (game.knock >= 0 && game.state !== 'paused') { // a hit: the whole picture jumps by whole pixels, two at first, then one, then rests
+      const step = KNOCK[Math.floor(game.knock / 0.03)]; game.knock += dt;
+      if (step) camera.setViewOffset(view.w, view.h, step[0] * view.cell, step[1] * view.cell, view.w, view.h); else { camera.clearViewOffset(); game.knock = -1; }
+    }
+    // the sight sits where the aim line meets the screen a little way ahead; across, that is always the middle
+    const showSight = game.state === 'playing' && !!bot && !bot.state.dead;
+    if (showSight) { a3.set(game.x + sx * 16, BOLT_HEIGHT, game.z + cz * 16).project(camera); const top = Math.round((1 - a3.y) / 2 * view.h); if (Math.abs(top - sight.top) > 1) { sight.top = top; el.aim.style.top = top + 'px'; } }
+    if (!showSight) sight.lock = false;
+    if (showSight !== sight.shown) { sight.shown = showSight; el.aim.hidden = !showSight; }
+    if (sight.lock !== sight.locked) { sight.locked = sight.lock; el.aim.classList.toggle('lock', sight.lock); }
     const fov = baseFov + (game.boost > 0 ? 7 : 0); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 8 || 1); camera.updateProjectionMatrix(); } // the view widens while the booster burns
   }
-  let baseFov = 50;
+  let baseFov = 50; const view = { w: 1, h: 1, cell: 3 }, KNOCK = [[2, 1], [-2, -1], [2, 0], [-1, 1], [1, -1], [-1, 0]]; // the hit shake, in world pixels, one entry per 30 ms
   function resize(w, h) { const side = Math.max(30, Math.round((el.radar.clientWidth || 120) / 2)); if (el.radar.width !== side) el.radar.width = el.radar.height = side; // two screen pixels to one radar pixel
-    camera.aspect = w / h; baseFov = camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
+    camera.aspect = w / h; baseFov = camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); // a tall phone screen gets a wider lens
+    // the sky and the hit shake work in the pixels the world is drawn in (see resize() in main.js): one world pixel is 3 screen pixels, 2 on a narrow screen
+    const cell = w >= 700 ? 3 : 2, ratio = Math.min(2, window.devicePixelRatio || 1), fine = settings.ink ? Math.max(1.5, ratio) : ratio;
+    Object.assign(view, { w, h, cell: settings.pixel ? cell : 2 });
+    if (settings.pixel) { skyUniforms.res.value.set(Math.max(1, Math.round(w / cell)), Math.max(1, Math.round(h / cell))); skyUniforms.px.value = 1; }
+    else { skyUniforms.res.value.set(Math.round(w * fine), Math.round(h * fine)); skyUniforms.px.value = cell * fine; } // on the smooth screen a digit covers the same area, drawn finer
+  }
 
   panel();
   return { scene, camera, update, resize, enter, pause, relabel: panel, get state() { return game.state; }, get bot() { return bot; }, game, enemies };

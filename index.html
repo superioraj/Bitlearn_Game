@@ -184,7 +184,7 @@ html.intro-lock,html.intro-lock body{overflow:hidden}
 
 <style>
 /* 게임 화면: 3D는 캔버스가 스스로 그리고, 글자와 게이지만 인광 녹색으로 얹는다 */
-.game{margin:16px 0 10px;height:clamp(420px,80vh,780px);cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;color:var(--crt);font:400 15px/20px var(--pix)}
+.game{margin:16px 0 10px;height:clamp(420px,80vh,780px);cursor:default;touch-action:none;user-select:none;-webkit-user-select:none;color:var(--crt);font:400 15px/20px var(--pix)}
 .game:focus-visible{outline-offset:3px}
 .g-hud{position:absolute;left:16px;top:12px;display:flex;gap:18px;letter-spacing:1px;pointer-events:none;text-shadow:0 0 8px var(--crt-glow)}
 .g-hud b{color:var(--muted);margin-right:7px;text-shadow:none}
@@ -213,6 +213,11 @@ html.intro-lock,html.intro-lock body{overflow:hidden}
 .g-charge{bottom:22px}
 .game.touch .g-charge{bottom:auto;top:62px;left:16px;transform:none;width:min(190px,48%)}.game.touch .g-boost{bottom:auto;top:78px;left:16px;transform:none;width:min(190px,48%)}
 .g-banner{position:absolute;left:0;right:0;top:18%;text-align:center;font:700 36px/42px var(--pix-s);letter-spacing:3px;pointer-events:none;color:var(--crt-bright);text-shadow:0 0 14px var(--crt-glow)}
+/* 조준점: 화면 가운데 하나. 레이저는 이 점으로 나감. 적이 조준선에 들어오면 밝아지며 조여듦 (자동 조준은 없음) */
+.g-aim{--c:var(--led);position:absolute;left:50%;top:40%;width:38px;height:38px;margin:-19px 0 0 -19px;pointer-events:none;filter:drop-shadow(0 0 3px rgba(255,48,56,.9));transition:transform .08s steps(2,end);
+  background:linear-gradient(var(--c),var(--c)) 50% 0/2px 11px,linear-gradient(var(--c),var(--c)) 50% 100%/2px 11px,linear-gradient(var(--c),var(--c)) 0 50%/11px 2px,linear-gradient(var(--c),var(--c)) 100% 50%/11px 2px;background-repeat:no-repeat}
+.g-aim::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:var(--c)}
+.g-aim.lock{--c:#ffe1e3;transform:scale(.7);filter:drop-shadow(0 0 6px #ff3038)}
 .g-hurt{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 90px 24px rgba(255,48,56,.55);opacity:0;transition:opacity .4s}
 .game.hurt .g-hurt{opacity:1;transition:none}
 .g-panel{position:absolute;inset:0;display:grid;place-items:center;background:rgba(2,7,3,.82);padding:20px;cursor:default;overflow:auto}
@@ -237,6 +242,7 @@ html.intro-lock,html.intro-lock body{overflow:hidden}
     <div class="g-pad" id="gPad" hidden aria-hidden="true"><i class="u">▲</i><i class="l">◀</i><i class="r">▶</i><i class="d">▼</i><b></b></div>
     <div class="g-btns" id="gBtns" hidden><button class="g-btn b" id="gB" aria-label="부스터">B</button><button class="g-btn a" id="gA" aria-label="레이저">A</button></div>
     <div class="g-banner" id="gBanner" hidden></div>
+    <div class="g-aim" id="gAim" hidden aria-hidden="true"></div>
     <div class="g-hurt" aria-hidden="true"></div>
     <div class="g-panel" id="gPanel"><div>
       <h1 id="gTitle">Single</h1>
@@ -723,9 +729,9 @@ code{font:400 12px var(--mono);background:#0e2a10;color:var(--crt-bright);paddin
       <h2><span data-i18n="o_keys">조작</span></h2>
       <div class="tbl"><table class="keys-tbl">
         <tbody>
-          <tr><td data-i18n="k_move_k">W A S D, 방향키</td><td data-i18n="k_move">전진, 후진, 좌우 선회. 메뉴에서는 ↑ ↓로 고르고 Enter로 실행</td></tr>
+          <tr><td data-i18n="k_move_k">W A S D, 방향키</td><td data-i18n="k_move">전진, 후진, 좌우 선회. Single에서는 몸을 돌려 조준. 메뉴에서는 ↑ ↓로 고르고 Enter로 실행</td></tr>
           <tr><td>Space</td><td data-i18n="k_fire">레이저. Single에서는 클릭으로도 쏩니다. 2초 누르면 중간, 3초 넘게 누르고 떼면 강한 레이저</td></tr>
-          <tr><td data-i18n="k_drag_k">마우스</td><td data-i18n="k_drag">Single에서는 조준, Simulation과 Architecture에서는 드래그로 시점 회전</td></tr>
+          <tr><td data-i18n="k_drag_k">마우스</td><td data-i18n="k_drag">Single에서는 클릭으로 레이저(화면 가운데 조준점으로 나감), Simulation과 Architecture에서는 드래그로 시점 회전</td></tr>
           <tr><td data-i18n="k_wheel_k">휠</td><td data-i18n="k_wheel">Simulation에서 확대와 축소</td></tr>
           <tr><td>Shift</td><td data-i18n="k_boost">Single에서 부스터. 잠깐 빠르게 앞으로 달립니다</td></tr>
           <tr><td>Esc, P</td><td data-i18n="k_esc">Single 일시정지. Architecture에서는 전체 보기, Setting에서는 메뉴로 돌아감</td></tr>
