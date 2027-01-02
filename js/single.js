@@ -1,6 +1,7 @@
 // Single: a third-person shooter sketch. Bitrun has entered the bit world, a flat land made of 0 and 1.
 // Other numbers and symbols break in; the LED laser turns them back into bits.
-// Everything the player fights is a 5 x 7 pixel glyph built from small boxes, so the scene stays a pixel game in 3D.
+// Everything the player fights is a 5 x 7 pixel glyph built from small boxes, so the world is a pixel game in 3D.
+// Bitrun comes from outside that world: the robot and its bolts sit on render layer 1 and are drawn at full resolution over the pixel screen.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBitrunCharacter } from './bitrun-character.js';
@@ -40,8 +41,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(0x020703, FOG[0], FOG[1]);
   scene.environment = environment; scene.environmentIntensity = 0.35;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-  scene.add(new THREE.HemisphereLight(0xe4ffd8, 0x123a18, 1.5));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(-5, 9, -4); scene.add(sun);
+  const sky = new THREE.HemisphereLight(0xe4ffd8, 0x123a18, 1.5), sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(-5, 9, -4);
+  sky.layers.enableAll(); sun.layers.enableAll(); scene.add(sky, sun); // the robot is drawn on layer 1 (see draw() in main.js), so the lights shine on both layers
 
   // ground: every square metre holds a 0 or a 1 that flips now and then; a heavier line marks every eighth cell (a byte)
   const groundMat = new THREE.ShaderMaterial({
@@ -121,7 +122,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     if (bot && botLod === settings.lod) return;
     const gltf = await loadModel(settings.lod);
     if (bot) { bot.dispose(); scene.remove(bot.root); }
-    bot = createBitrunCharacter(THREE, gltf, { scale: 10, rootMotion: false, boltSpeed: 40, boltRange: 46, fireInterval: 0.2 }); botLod = settings.lod;
+    bot = createBitrunCharacter(THREE, gltf, { scale: 10, rootMotion: false, boltSpeed: 40, boltRange: 46, fireInterval: 0.2, layer: 1 }); botLod = settings.lod;
     scene.add(bot.root); bot.setColors(settings.colors); bot.setHealth(game.health);
   }
   function reset() {

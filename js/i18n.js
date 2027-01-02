@@ -55,7 +55,8 @@ export const EN = {
   k5: '<b>The centre of mass is an estimate.</b> Part weights were guessed, giving 7.3 mm above and 3.2 mm ahead of the shaft. When the left and right cams are out of phase, body pitch is the mean of both sides.',
   ft_files: 'Files', ft_check: 'checked in Three.js 0.170.0 · glTF validator: 0 errors, 0 warnings',
   o_lang: 'LANGUAGE', o_quality: 'GRAPHICS QUALITY', q_high: 'High', q_mid: 'Medium', q_low: 'Low', o_quality_h: 'The number is the triangle count of one robot. Fewer runs lighter.',
-  o_pixel: 'PIXEL SCREEN', o_pixel_h: 'Draws the 3D view at low resolution with few colours, like a pixel game.', o_ink: 'OUTLINE', o_shadow: 'SHADOWS',
+  o_pixel: 'PIXEL SCREEN', o_pixel_h: 'Draws the bit world at low resolution with few colours, like a pixel game.',
+  o_bot: 'BITRUN GRAPHICS', b_real: 'Real 3D', b_pixel: 'Pixel graphics', o_bot_h: 'Bitrun comes from outside the bit world, so it is drawn as a real 3D model over the pixel world. Pixel graphics draws Bitrun in the same pixels as the world. Not available while the pixel screen is off.', o_ink: 'OUTLINE', o_shadow: 'SHADOWS',
   o_crt: 'CRT EFFECT', o_crt_h: 'Scanlines and screen flicker. They stay off while your device asks for reduced motion, whatever is set here.', on: 'On', off: 'Off', o_keys: 'CONTROLS',
   k_move_k: 'W A S D · arrow keys', k_move: 'Forward, back, turn left and right. On the menu ↑ ↓ choose and Enter runs', k_fire: 'Laser (or click in Single). Hold 2 s for medium; hold past 3 s and release for strong', k_drag_k: 'Mouse', k_drag: 'Single: aim. Simulation: drag to orbit', k_wheel_k: 'Wheel', k_wheel: 'Zoom in Simulation', k_esc: 'Pause in Single. In Setting, Esc goes back to the menu', k_touch_k: 'Touch', k_touch: 'In Single, drag on the left half to move and press the right half for laser',
   o_keys_h: 'Keyboard control works after you click the 3D view once.', o_reset: 'Reset settings', o_saved: 'Settings are saved in this browser only.'

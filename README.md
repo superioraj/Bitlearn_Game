@@ -12,14 +12,16 @@
 | --- | --- |
 | Single | 3인칭 픽셀 슈팅. 0과 1로 된 비트 세계에 쳐들어오는 숫자와 기호를 LED 레이저로 막습니다 |
 | Simulation | 비트런 1대를 직접 몰아 보는 화면. 색 바꾸기, 표정, 체력, 내장 클립 확인 |
-| Setting | 언어(한국어·English), 그래픽 품질(LOD), 픽셀 화면, 외곽선, 그림자, CRT 효과, 조작 안내 |
+| Setting | 언어(한국어·English), 그래픽 품질(LOD), 픽셀 화면, 비트런 그래픽(실물 3D·픽셀), 외곽선, 그림자, CRT 효과, 조작 안내 |
 
 ### 화면 스타일
 
 - **P31 녹색 인광 CRT.** 메뉴, 막대, 버튼, 패널은 인광 녹색 한 가지 색조이고, 강조는 마이크로비트 LED 빨강 하나입니다. 색과 글로우 값은 `index.html` 맨 위 `:root` 변수에 있습니다.
+- **타이틀 화면.** 가운데 정렬입니다. 위에 BITRUN 엠블럼(LED가 천천히 밝아졌다 어두워짐), 가운데에 비트런, 아래에 메뉴가 있고 ↑ ↓와 Enter로 고릅니다.
 - **주사선과 깜빡임**은 Setting의 "CRT 효과"로 끄고 켭니다. 기기의 '동작 줄이기'가 켜져 있으면 설정과 상관없이 꺼집니다.
-- **픽셀 화면.** 3D를 CSS 3픽셀(좁은 화면은 2픽셀)당 1픽셀로 작게 그리고, 색을 채널당 8단계로 줄인 뒤(순서 디더) 보간 없이 키웁니다. Setting에서 끄면 매끄러운 화면이 됩니다. 처리 코드는 `js/main.js`의 `draw()`와 후처리 셰이더입니다.
-- **글꼴.** 표시 글자는 한글 픽셀 글꼴 Galmuri14(SIL OFL 1.1, jsDelivr에서 불러옴)를 14·28px로만 씁니다. 긴 본문은 IBM Plex Sans KR입니다.
+- **픽셀 화면.** 비트 세계를 CSS 3픽셀(좁은 화면은 2픽셀)당 1픽셀로 작게 그리고, 색을 채널당 8단계로 줄인 뒤(순서 디더) 보간 없이 키웁니다. Setting에서 끄면 전부 매끄러운 화면이 됩니다.
+- **비트런은 실물 3D.** 비트런은 바깥 세계에서 들어온 존재라서, 픽셀 세계 위에 원래 해상도의 3D 모델로 그립니다(레이저 탄도 같이). Setting의 "비트런 그래픽"에서 "픽셀 그래픽"을 고르면 세계와 같은 픽셀로 그립니다. 구현은 `js/main.js`의 `draw()`입니다. 로봇과 탄은 렌더 레이어 1에 두고, 세계(작게) → 로봇(크게, 세계의 깊이를 먼저 복사해 가림 처리) → 합성 순서로 그립니다.
+- **글꼴.** 글자는 모두 한글 픽셀 글꼴 Galmuri(SIL OFL 1.1, jsDelivr에서 불러옴)입니다. 픽셀이 어긋나지 않는 크기만 씁니다: 본문·버튼 Galmuri14 15px, 작은 글씨 Galmuri11 12px, 제목 Galmuri11 Bold 24·36px, 코드 GalmuriMono11 12px.
 
 ### Single 규칙
 
@@ -67,7 +69,7 @@
 
 - 내 컴퓨터: 이 폴더에서 `python3 -m http.server 8000`을 실행하고 `http://localhost:8000/`을 엽니다. 파일을 더블클릭해서(`file://`) 열면 모듈과 GLB를 불러오지 못합니다.
 - GitHub Pages: 저장소 **Settings → Pages → Build and deployment**에서 Source를 **Deploy from a branch**로, 브랜치와 폴더를 `/ (root)`로 고르면 `https://<계정>.github.io/<저장소>/`에서 열립니다. 모든 경로가 상대 경로라서 따로 고칠 것은 없습니다. `.nojekyll`은 Pages가 파일을 가공하지 않고 그대로 내보내게 합니다.
-- Three.js 0.170.0과 Galmuri14 글꼴은 jsDelivr CDN에서, IBM Plex Sans KR은 Google Fonts에서 불러옵니다. 인터넷 연결이 필요합니다.
+- Three.js 0.170.0과 Galmuri 글꼴은 jsDelivr CDN에서 불러옵니다. 인터넷 연결이 필요합니다.
 
 ## 에셋 파일
 
@@ -231,8 +233,9 @@ Three.js에서는 런타임 모듈이 보행·발사·피격을 직접 계산하
 | `update(dt)` | 매 프레임. `{ forward, yaw, speed }` 반환, `rootMotion` 옵션이 켜져 있으면 루트도 이동 |
 | `dispose()` | 남은 탄과 섬광을 씬에서 치움 |
 
-옵션(기본값): `scale` 10, `maxRevPerSec` 3, `strideGain` 1, `rootMotion` true, `ledColor` 0xff3038, `boltSpeed` 26, `boltRange` 60, `fireInterval` 0.22, `chargeMid` 2, `chargeFull` 3, `chargeLight` true, `projectileParent`.
+옵션(기본값): `scale` 10, `maxRevPerSec` 3, `strideGain` 1, `rootMotion` true, `ledColor` 0xff3038, `boltSpeed` 26, `boltRange` 60, `fireInterval` 0.22, `chargeMid` 2, `chargeFull` 3, `chargeLight` true, `projectileParent`, `layer` 0.
 `chargeLight`는 모을 때 켜지는 점광원입니다. 적을 여럿 띄울 때는 끄는 편이 가볍습니다.
+`layer`에 0이 아닌 값을 주면 로봇과 탄을 그 렌더 레이어에 둡니다(조명은 모든 레이어에 남음). 로봇만 따로 그리는 패스를 만들 때 쓰고, 그때는 카메라 레이어도 맞춰야 합니다.
 
 ## 원본에서 달라진 점
 

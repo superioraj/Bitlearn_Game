@@ -20,7 +20,7 @@ const TAU = Math.PI * 2, RAD = Math.PI / 180, FULL = ['11111', '11111', '11111',
 const SPIRAL = [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [4, 1], [4, 0], [3, 0], [2, 0], [1, 0], [1, 1], [1, 2], [1, 3], [2, 3], [3, 3], [3, 2], [3, 1], [2, 1], [2, 2]];
 
 export function createBitrunCharacter(THREE, gltf, options = {}) {
-  const { scale = 10, maxRevPerSec = 3, strideGain = 1, rootMotion = true, ledColor = 0xff3038, boltSpeed = 26, boltRange = 60, fireInterval = 0.22, chargeMid = 2, chargeFull = 3, chargeLight = true, projectileParent = null } = options; // ledColor: the micro:bit LED red
+  const { scale = 10, maxRevPerSec = 3, strideGain = 1, rootMotion = true, ledColor = 0xff3038, boltSpeed = 26, boltRange = 60, fireInterval = 0.22, chargeMid = 2, chargeFull = 3, chargeLight = true, projectileParent = null, layer = 0 } = options; // ledColor: the micro:bit LED red. layer: render layer for the robot and its bolts (0 = the default layer)
   const root = gltf.scene.getObjectByName('Bitrun') || gltf.scene;
   const meta = root.userData, gait = meta.gait, laser = meta.laser;
   root.scale.setScalar(scale);
@@ -96,7 +96,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
     object.name = 'laser_bolt_' + kind.name; trail.position.z = -len; trail.scale.set(kind.trail[0], kind.trail[0], 0.0001); object.add(head, trail);
     if (level === 2) { const core = new THREE.Mesh(sphereGeo, coreMat); core.scale.set(0.0085, 0.0085, 0.02); core.position.z = -0.012; object.add(core); }
     if (flareMap) { const flare = new THREE.Sprite(boltFlareMats[level]); flare.scale.setScalar(kind.flare); flare.position.z = -len * 0.3; object.add(flare); }
-    object.traverse(o => { o.frustumCulled = false; });
+    object.traverse(o => { o.frustumCulled = false; if (layer) o.layers.set(layer); });
     tmp.crossVectors(UP, shot.direction); if (tmp.lengthSq() < 1e-6) tmp.set(1, 0, 0); tmp.normalize(); tmp2.crossVectors(shot.direction, tmp);
     object.quaternion.setFromRotationMatrix(tmpM.makeBasis(tmp, tmp2, shot.direction)); object.scale.setScalar(scale * kind.size);
     object.position.copy(shot.origin).addScaledVector(shot.direction, len * scale * kind.size); parent.add(object);
@@ -284,6 +284,7 @@ export function createBitrunCharacter(THREE, gltf, options = {}) {
   }
 
   setFace('HAPPY'); setHealth(3); applyPose();
+  if (layer) root.traverse(o => { if (o.isLight) o.layers.enableAll(); else o.layers.set(layer); }); // lets a game draw the robot in a pass of its own; its lights still reach everything
   return {
     root, meta, state, cone, hitboxes, sockets, materials, colorSlots, batteries, mixer, actions, bolts, shots: SHOTS.map(k => ({ name: k.name, power: k.power })), nodes: { chassis, camL, camR, laser: laserSocket, legs: legs.map(l => l.o) },
     update, setDrive, setCamSpeed, aim, aimAt, fire, setTrigger, cancelCharge, laserRay, hit, die, revive, play, stopClip, setFace, setHealth, setColor, setColors, getColors, setTeamColor, setLedColor, raycast,

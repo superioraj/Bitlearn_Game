@@ -11,7 +11,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const SCALE = 10, STORE = 'bitrun-settings';
 const LOD_INFO = [{ tris: 20080, calls: 20 }, { tris: 7007, calls: 20 }, { tris: 4147, calls: 17 }];
 const PARTS = ['body', 'leg_L_0', 'leg_L_1', 'leg_R_0', 'leg_R_1'], VIEW_NAMES = ['menu', 'single', 'simulation', 'options'];
-const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true, pixel: true, crt: true };
+const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true, pixel: true, botPixel: false, crt: true }; // botPixel: draw Bitrun in the world's big pixels too (off: the robot stays a smooth 3D model)
 const COLOR_LEVELS = 8; // pixel screen: steps per colour channel (an ordered dither fills in between)
 const ui = { ...DEFAULTS, drive: 'stop', rev: 1.5, hit: false, sock: false, wire: false, part: 'all', colors: Object.fromEntries(PARTS.map(k => [k, '#009999'])), face: 'HAPPY', custom: null, health: 3, yaw: 0, pitch: 0 };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -32,12 +32,13 @@ function applyLang() {
 function start(saved) {
   try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* storage can be missing; defaults are fine */ }
   if (saved && saved.ui) { const keep = ui.colors; Object.assign(ui, saved.ui); ui.colors = { ...keep, ...(saved.ui.colors || {}) }; }
-  if (!STR[ui.lang]) ui.lang = 'ko'; if (![0, 1, 2].includes(ui.lod)) ui.lod = 0; for (const k of ['ink', 'shadows', 'pixel', 'crt']) ui[k] = !!ui[k];
-  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows, pixel: ui.pixel, crt: ui.crt })); } catch (e) { /* not saved this time */ } };
+  if (!STR[ui.lang]) ui.lang = 'ko'; if (![0, 1, 2].includes(ui.lod)) ui.lod = 0; for (const k of ['ink', 'shadows', 'pixel', 'botPixel', 'crt']) ui[k] = !!ui[k];
+  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows, pixel: ui.pixel, botPixel: ui.botPixel, crt: ui.crt })); } catch (e) { /* not saved this time */ } };
   window.claude?.hot?.snapshot?.(() => ({ ui: { ...ui, drive: 'stop' } }));
   const applyChrome = () => { // what the settings change outside the 3D view
     document.documentElement.classList.toggle('no-crt', !ui.crt);
     $$('[data-setting]').forEach(row => row.querySelectorAll('.btn').forEach(b => b.setAttribute('aria-pressed', String(!!ui[row.dataset.setting] === (b.dataset.value === '1')))));
+    $$('[data-setting=botPixel] .btn').forEach(b => { b.disabled = !ui.pixel; }); // without the pixel screen everything is smooth anyway
   };
   applyLang(); applyChrome();
 
@@ -68,7 +69,10 @@ function start(saved) {
   // the menu works like a terminal list: up and down move the cursor, Enter runs the entry
   const menuItems = $$('#menuList .menu-item'), finePointer = matchMedia('(pointer: fine)').matches;
   const focusMenu = i => menuItems[(i + menuItems.length) % menuItems.length].focus({ preventScroll: true });
-  menuItems.forEach(b => b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') b.focus({ preventScroll: true }); }));
+  menuItems.forEach(b => {
+    b.addEventListener('focus', () => menuItems.forEach(o => o.classList.toggle('on', o === b))); // exactly one entry is lit
+    b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') b.focus({ preventScroll: true }); });
+  });
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && view === 'options') { show('menu'); return; }
     if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
@@ -85,8 +89,8 @@ function start(saved) {
   const VIEWS = { q: [3.1, 1.9, 3.6], tps: [0, 2.2, -4.6], front: [0, 0.9, 5.4], side: [5.4, 0.7, 0.2] };
   camera.position.fromArray(VIEWS.q);
   scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.32;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8d9894, 0.75));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.55); sun.position.set(-2.6, 5.5, 3.4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  const skyLight = new THREE.HemisphereLight(0xffffff, 0x8d9894, 0.75); skyLight.layers.enableAll(); scene.add(skyLight);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.55); sun.layers.enableAll(); // the robot is on layer 1, the rest on layer 0; the lights shine on both sun.position.set(-2.6, 5.5, 3.4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 14 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012; scene.add(sun);
 
   // ground: a cutting-mat grid. One tile is 100 mm of the real robot, fine lines are 10 mm.
@@ -104,42 +108,62 @@ function start(saved) {
   }
 
   // post pass. Outline: depth curvature marks part edges and the silhouette, flat slopes stay clean.
-  // Pixel screen: the scene is drawn small (rtPix), its colours are cut to a few steps with an ordered dither, and the canvas is scaled up without smoothing.
+  // Pixel screen: the world is drawn small (rtPix), its colours are cut to a few steps with an ordered dither, and it is scaled up in big square pixels.
+  // Bitrun does not belong to that world, so the robot and its bolts (render layer 1) are drawn at full resolution (rt) and laid over it.
   const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }); rt.depthTexture = new THREE.DepthTexture(2, 2); rt.depthTexture.type = THREE.UnsignedIntType;
   const rtPix = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); rtPix.depthTexture = new THREE.DepthTexture(2, 2); rtPix.depthTexture.type = THREE.UnsignedIntType;
+  const rtTiny = new THREE.WebGLRenderTarget(1, 1);
+  // before the robot is drawn into rt, this quad copies the world's depth there, so anything standing in front of the robot still hides it
+  const primeMat = new THREE.ShaderMaterial({
+    colorWrite: false, depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true,
+    uniforms: { tDepth: { value: rtPix.depthTexture }, near: { value: 0.1 }, far: { value: 200 } },
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: `uniform sampler2D tDepth;uniform float near,far;varying vec2 vUv;
+      void main(){float z=texture2D(tDepth,vUv).r*2.-1.,d=2.*near*far/(far+near-z*(far-near));
+        d=d*1.02+.08;                                            // a touch further back, so the coarse depth does not nibble at the robot's feet
+        gl_FragDepth=clamp((far+near-2.*near*far/d)/(far-near)*.5+.5,0.,1.);}`
+  });
+  const primeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), primeMat); primeQuad.frustumCulled = false; primeQuad.renderOrder = -1e9; primeQuad.layers.set(1);
   const inkMat = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false,
-    uniforms: { tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture }, texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 200 }, fade: { value: new THREE.Vector2(16, 30) }, edge: { value: new THREE.Vector2(0.006, 0.016) }, ink: { value: inkColor }, thick: { value: 1 }, inkOn: { value: 1 }, levels: { value: 0 } },
+    uniforms: { tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture }, tColorR: { value: rt.texture }, tDepthR: { value: rt.depthTexture }, texel: { value: new THREE.Vector2() }, texelR: { value: new THREE.Vector2() },
+      near: { value: 0.1 }, far: { value: 200 }, fade: { value: new THREE.Vector2(16, 30) }, edge: { value: new THREE.Vector2(0.006, 0.016) }, ink: { value: inkColor }, thick: { value: 1 }, thickR: { value: 1 }, inkOn: { value: 1 }, levels: { value: 0 }, mixed: { value: 0 } },
     vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader: `uniform sampler2D tColor,tDepth;uniform vec2 texel,fade,edge;uniform float near,far,thick,inkOn,levels;uniform vec3 ink;varying vec2 vUv;
+    fragmentShader: `uniform sampler2D tColor,tDepth,tColorR,tDepthR;uniform vec2 texel,texelR,fade,edge;uniform float near,far,thick,thickR,inkOn,levels,mixed;uniform vec3 ink;varying vec2 vUv;
+      float lin(float z){z=z*2.-1.;return 2.*near*far/(far+near-z*(far-near));}
       float bayer2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
-      float lin(vec2 uv){float z=texture2D(tDepth,uv).r*2.-1.;return 2.*near*far/(far+near-z*(far-near));}
-      void main(){vec4 c=texture2D(tColor,vUv);float d=lin(vUv),e=0.;
-        for(int i=0;i<4;i++){float a=float(i)*.7853982;vec2 o=vec2(cos(a),sin(a))*texel*thick;e=max(e,abs(lin(vUv+o)+lin(vUv-o)-2.*d));}
+      vec3 toS(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+      vec3 toL(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
+      void main(){
+        vec2 uv=levels>0.?(floor(vUv/texel)+.5)*texel:vUv;       // pixel screen: every fragment of one big pixel reads the same texel
+        vec4 c=texture2D(tColor,uv);float d=lin(texture2D(tDepth,uv).r),e=0.;
+        for(int i=0;i<4;i++){float a=float(i)*.7853982;vec2 o=vec2(cos(a),sin(a))*texel*thick;e=max(e,abs(lin(texture2D(tDepth,uv+o).r)+lin(texture2D(tDepth,uv-o).r)-2.*d));}
         float k=smoothstep(edge.x,edge.y,e/d)*(1.-smoothstep(fade.x,fade.y,d))*inkOn;
-        gl_FragColor=vec4(mix(c.rgb,ink,k*.85),1.);
-        #include <colorspace_fragment>
-        if(levels>0.){vec2 p=gl_FragCoord.xy;float b=bayer2(.5*p)*.25+bayer2(p);vec3 q=clamp((gl_FragColor.rgb-.035)/.965,0.,1.);gl_FragColor.rgb=floor(q*levels+(b-.5)*.8+.5)/levels;} // near-black stays black, so the dither does not speckle the dark
+        vec3 col=toS(mix(c.rgb,ink,k*.85));
+        if(levels>0.){vec2 p=floor(vUv/texel);float b=bayer2(.5*p)*.25+bayer2(p);vec3 q=clamp((col-.035)/.965,0.,1.);col=floor(q*levels+(b-.5)*.8+.5)/levels;} // near-black stays black, so the dither does not speckle the dark
+        if(mixed>0.){vec4 r=texture2D(tColorR,vUv);               // the robot layer: colour already multiplied by its coverage
+          if(r.a>.003){float dr=lin(texture2D(tDepthR,vUv).r),er=0.;
+            for(int i=0;i<4;i++){float a=float(i)*.7853982;vec2 o=vec2(cos(a),sin(a))*texelR*thickR;er=max(er,abs(lin(texture2D(tDepthR,vUv+o).r)+lin(texture2D(tDepthR,vUv-o).r)-2.*dr));}
+            float kr=smoothstep(.006,.016,er/dr)*inkOn*step(.6,r.a);
+            col=toS(mix(r.rgb,ink*r.a,kr*.85)+toL(col)*(1.-min(r.a,1.)));}}
+        gl_FragColor=vec4(col,1.);
       }`
   });
   const quadScene = new THREE.Scene(), quadCam = new THREE.Camera(); quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), inkMat));
 
-  let W = 1, H = 1, ratio = 1;
+  let W = 1, H = 1, ratio = 1, pixelApplied = null;
   function resize() {
     W = Math.max(1, stageEl.clientWidth); H = Math.max(1, stageEl.clientHeight); ratio = Math.min(2, window.devicePixelRatio || 1);
     camera.aspect = W / H;
-    if (view === 'menu' && W > 700) camera.setViewOffset(W, H, -W * 0.17, 0, W, H); else camera.clearViewOffset(); // on the menu the robot stands to the right of the panel
+    if (view === 'menu' && W > 700) camera.setViewOffset(W, H, 0, H * 0.13, W, H); else camera.clearViewOffset(); // on the title screen the robot stands between the logo and the menu
     camera.updateProjectionMatrix(); if (game) game.resize(W, H);
-    const u = inkMat.uniforms; canvas.classList.toggle('pixel', ui.pixel);
-    if (ui.pixel) { // one game pixel covers 3 CSS pixels (2 on a narrow screen)
+    const u = inkMat.uniforms, ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss);
+    renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); rt.setSize(rw, rh); u.texelR.value.set(1 / rw, 1 / rh); u.thickR.value = ss * 0.9; pixelApplied = ui.pixel;
+    if (ui.pixel) { // one world pixel covers 3 CSS pixels (2 on a narrow screen)
       const px = W >= 700 ? 3 : 2, pw = Math.max(1, Math.round(W / px)), ph = Math.max(1, Math.round(H / px));
-      renderer.setPixelRatio(1); renderer.setSize(pw, ph, false); rtPix.setSize(pw, ph); u.texel.value.set(1 / pw, 1 / ph); u.thick.value = 1; u.edge.value.set(0.012, 0.03);
+      rtPix.setSize(pw, ph); u.texel.value.set(1 / pw, 1 / ph); u.thick.value = 1; u.edge.value.set(0.012, 0.03);
       document.documentElement.style.setProperty('--scan', px + 'px'); // the scanlines fall in step with the pixel rows
-    } else {
-      renderer.setPixelRatio(ratio); renderer.setSize(W, H, false);
-      const ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss); rt.setSize(rw, rh); u.texel.value.set(1 / rw, 1 / rh); u.thick.value = ss * 0.9; u.edge.value.set(0.006, 0.016);
-      document.documentElement.style.removeProperty('--scan');
-    }
+    } else { u.texel.value.set(1 / rw, 1 / rh); u.thick.value = ss * 0.9; u.edge.value.set(0.006, 0.016); document.documentElement.style.removeProperty('--scan'); }
   }
   function mount(container) { if (canvas.parentElement !== container) container.prepend(canvas); stageEl = container; resize(); }
   const ro = new ResizeObserver(resize); ro.observe(viewport); ro.observe(menuStage); ro.observe(gameStage);
@@ -166,7 +190,7 @@ function start(saved) {
     const token = ++loadToken; let gltf; loadingLod = i; hud();
     try { gltf = await loadLOD(i); } catch (e) { loadingLod = -1; setLoadMsg(t().loadFail(e.message)); return; }
     if (token !== loadToken) return;
-    const prev = bot, next = createBitrunCharacter(THREE, gltf, { scale: SCALE, rootMotion: false, boltSpeed: 15, boltRange: 20 }); // slower bolts than a game would use, so they can be watched
+    const prev = bot, next = createBitrunCharacter(THREE, gltf, { scale: SCALE, rootMotion: false, boltSpeed: 15, boltRange: 20, layer: 1 }); // slower bolts than a game would use, so they can be watched
     if (prev) { Object.assign(next.state, { psiL: prev.state.psiL, psiR: prev.state.psiR, yaw: prev.state.yaw, pitch: prev.state.pitch }); next.root.rotation.y = prev.root.rotation.y; prev.dispose(); scene.remove(prev.root); }
     if (prev && prev.state.dead) { ui.health = 3; ui.face = 'HAPPY'; }
     if (prev && (prev.state.dead || prev.state.clip)) clipState.name = '';
@@ -196,7 +220,7 @@ function start(saved) {
     $$('[data-toggle]').forEach(b => b.setAttribute('aria-pressed', String(!!ui[b.dataset.toggle])));
     applyChrome();
     sun.castShadow = ui.shadows; shadowCatcher.visible = ui.shadows;
-    if (canvas.classList.contains('pixel') !== ui.pixel) resize();
+    if (pixelApplied !== ui.pixel) resize();
     const targets = ui.part === 'all' ? PARTS : [ui.part], current = targets.every(k => ui.colors[k].toLowerCase() === ui.colors[targets[0]].toLowerCase()) ? ui.colors[targets[0]].toLowerCase() : '';
     $$('#swatches .swatch[data-color]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color.toLowerCase() === current)));
     $$('#parts .part').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.part === ui.part)); const dot = b.querySelector('i'); if (dot) dot.style.background = ui.colors[b.dataset.part]; });
@@ -281,10 +305,26 @@ function start(saved) {
 
   // one frame of any scene, with the ink outline when it is switched on
   function draw(sc, cam, fadeFrom = 16, fadeTo = 30) { // the outline fades out between these distances (metres)
+    const u = inkMat.uniforms; cam.layers.mask = 3;
     if (!ui.ink && !ui.pixel) { renderer.setRenderTarget(null); renderer.render(sc, cam); return; }
-    const u = inkMat.uniforms, target = ui.pixel ? rtPix : rt;
-    u.tColor.value = target.texture; u.tDepth.value = target.depthTexture; u.near.value = cam.near; u.far.value = cam.far; u.fade.value.set(fadeFrom, fadeTo); u.inkOn.value = ui.ink ? 1 : 0; u.levels.value = ui.pixel ? COLOR_LEVELS : 0;
-    renderer.setRenderTarget(target); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
+    u.near.value = cam.near; u.far.value = cam.far; u.fade.value.set(fadeFrom, fadeTo); u.inkOn.value = ui.ink ? 1 : 0;
+    if (!ui.pixel) { // smooth screen: one pass, then the outline
+      u.tColor.value = rt.texture; u.tDepth.value = rt.depthTexture; u.levels.value = 0; u.mixed.value = 0;
+      renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam); return;
+    }
+    if (ui.botPixel) { // Bitrun in pixels too: everything goes through the small pass
+      u.tColor.value = rtPix.texture; u.tDepth.value = rtPix.depthTexture; u.levels.value = COLOR_LEVELS; u.mixed.value = 0;
+      renderer.setRenderTarget(rtPix); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam); return;
+    }
+    // Bitrun as a real 3D model, three steps: (1) the world without the robot, small; (2) the robot and its bolts alone, full size; (3) both put together on the canvas
+    const shadows = sc === scene && ui.shadows;
+    if (shadows) { renderer.setRenderTarget(rtTiny); renderer.render(sc, cam); renderer.shadowMap.autoUpdate = false; } // one pass with everything in it, so the robot still casts its shadow on the pixel floor
+    cam.layers.set(0); renderer.setRenderTarget(rtPix); renderer.render(sc, cam);
+    const background = sc.background; sc.background = null; sc.add(primeQuad); primeMat.uniforms.near.value = cam.near; primeMat.uniforms.far.value = cam.far;
+    cam.layers.set(1); renderer.setClearColor(0x000000, 0); renderer.setRenderTarget(rt); renderer.render(sc, cam);
+    sc.remove(primeQuad); sc.background = background; cam.layers.mask = 3; renderer.shadowMap.autoUpdate = true;
+    u.tColor.value = rtPix.texture; u.tDepth.value = rtPix.depthTexture; u.levels.value = COLOR_LEVELS; u.mixed.value = 1;
+    renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
   }
 
   // ---- frame loop ----
@@ -307,7 +347,7 @@ function start(saved) {
     }
     if (view === 'menu') { // the camera drifts slowly across the front of the robot
       if (!reduceMotion) orbit = 0.55 + 0.45 * Math.sin(clock.elapsedTime * 0.22);
-      camera.position.set(controls.target.x + Math.sin(orbit) * 5.2, 1.9, controls.target.z + Math.cos(orbit) * 5.2); camera.lookAt(controls.target);
+      const r = W > 700 ? 7.4 : 5.2; camera.position.set(controls.target.x + Math.sin(orbit) * r, 1.9, controls.target.z + Math.cos(orbit) * r); camera.lookAt(controls.target);
     } else {
       if (camTween) { camTween.t = Math.min(1, camTween.t + dt / 0.45); const k = camTween.t * camTween.t * (3 - 2 * camTween.t); camera.position.lerpVectors(camTween.from, camTween.to, k); if (camTween.t >= 1) camTween = null; }
       controls.update();
