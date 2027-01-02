@@ -1,6 +1,7 @@
 // The opening. Two credit cards, then Bitrun is put together part by part on a wire-frame blueprint of itself,
 // comes online, and walks into the bit world: 0 and 1 stream past, the light ahead grows until the screen is white,
 // and the menu is there when the light fades. Enter, Esc, Space or the skip button go straight to the menu.
+// While it plays it fills the whole window (a phone held upright, a laptop), and the camera stands back far enough for the robot to fit the width.
 import { sound } from './sound.js';
 
 const CREDITS = [['Create by', 'Learnmore'], ['Publish by', 'Boundary x']];
@@ -102,14 +103,15 @@ export function createIntro({ THREE, el, camera, getBot, onLayout, onDone }) {
     const mark = document.createElement('i'); v.copy(p.mid); kit.chassis.localToWorld(v).project(camera);
     mark.style.left = ((v.x + 1) / 2 * W) + 'px'; mark.style.top = ((1 - v.y) / 2 * H) + 'px'; ui.marks.append(mark); setTimeout(() => mark.remove(), 700);
     const line = document.createElement('li'); line.innerHTML = `${String(state.locked).padStart(2, '0')} <span></span> <b>LOCK</b>`; line.querySelector('span').textContent = p.label.padEnd(12, ' ');
-    ui.log.append(line); while (ui.log.children.length > (H < 420 || W < 560 ? 3 : 6)) ui.log.firstChild.remove();
+    ui.log.append(line); while (ui.log.children.length > (H < 460 ? 3 : W < 560 ? 4 : 6)) ui.log.firstChild.remove();
     ui.count.textContent = `${String(state.locked).padStart(2, '0')} / ${kit.parts.length}`; ui.bar.style.width = (state.locked / kit.parts.length * 100) + '%';
   }
 
   // ---- the camera: it circles the robot, then swings round behind it for the walk in ----
-  const radius = () => Math.max(6.4, 4.8 / camera.aspect);
+  const radius = () => Math.max(5.4, 4.6 / camera.aspect); // close on a wide screen; far enough on a narrow, upright one for the robot and the parts beside it to fit
   function orbit(angle, r, height, ahead = 0) {
-    look.set(HOME[0], HOME[1] + ahead * 0.2, HOME[2] + ahead * 1.6);
+    const lift = camera.aspect < 1 ? 0.04 * r * (1 - ahead) : 0; // on an upright screen the robot stands a little above the middle, clear of the log
+    look.set(HOME[0], HOME[1] - lift + ahead * 0.2, HOME[2] + ahead * 1.6);
     camera.position.set(HOME[0] + Math.sin(angle) * r, height, HOME[2] + Math.cos(angle) * r);
     if (state.shake > 0) camera.position.y += Math.sin(state.t * 90) * 0.012 * (state.shake / 0.12);
     camera.lookAt(look);
@@ -159,14 +161,14 @@ export function createIntro({ THREE, el, camera, getBot, onLayout, onDone }) {
     if (bot) bot.setDrive(0, 0);
     fov(30); pen.clearRect(0, 0, ui.warp.width, ui.warp.height);
     for (const part of [ui.black, ui.credit, ui.hud, ui.log, ui.marks, ui.status, ui.skip, ui.warp]) part.hidden = true;
-    ui.flash.style.transition = 'none'; ui.flash.style.opacity = 1; el.classList.remove('intro-on'); el.classList.add('arrive'); void ui.flash.offsetWidth;
+    ui.flash.style.transition = 'none'; ui.flash.style.opacity = 1; el.classList.remove('intro-on'); document.documentElement.classList.remove('intro-lock'); scrollTo(0, 0); el.classList.add('arrive'); void ui.flash.offsetWidth;
     ui.flash.style.transition = `opacity ${quick ? 0.6 : FLASH}s ease-out`; ui.flash.style.opacity = 0;
     sound.arrive(); onLayout(); onDone();
     clearTimeout(doneTimer); doneTimer = setTimeout(() => { if (!state.active) { ui.root.hidden = true; el.classList.remove('arrive'); state.phase = ''; } }, (quick ? 0.6 : FLASH) * 1000 + 80);
   }
   function start() {
     if (state.active) return; clearTimeout(doneTimer);
-    state.active = true; state.holdsBot = false; el.classList.remove('arrive'); el.classList.add('intro-on'); ui.root.hidden = false;
+    state.active = true; state.holdsBot = false; el.classList.remove('arrive'); el.classList.add('intro-on'); document.documentElement.classList.add('intro-lock'); ui.root.hidden = false; // the opening takes the whole window; the page behind does not scroll
     for (const part of [ui.black, ui.warp, ui.marks, ui.log, ui.skip]) part.hidden = false; for (const part of [ui.hud, ui.status, ui.credit]) part.hidden = true;
     ui.flash.style.transition = 'none'; ui.flash.style.opacity = 0; creditLabel.textContent = creditName.textContent = '';
     onLayout(); begin('credits');
@@ -196,7 +198,7 @@ export function createIntro({ THREE, el, camera, getBot, onLayout, onDone }) {
       if (t >= ONLINE) { state.angle += 0.1; begin('enter'); }
     } else if (state.phase === 'enter') {
       const k = clamp01(t / ENTER), turn = smooth(clamp01(t / 1.1)); // first the camera swings round behind the robot
-      fov(30 + 18 * k * k); orbit(state.angle + (Math.PI - state.angle) * turn, r * (1 - 0.3 * turn), 1.9 + 0.3 * turn, turn);
+      fov(30 + 18 * k * k); orbit(state.angle + (Math.PI - state.angle) * turn, r * (1 - (camera.aspect < 1 ? 0.08 : 0.3) * turn), 1.9 + 0.3 * turn, turn); // on an upright screen it keeps its distance, so the robot stays inside the width
       if (t > 0.8) drawStream(dt, smooth(clamp01((t - 0.8) / (ENTER - 0.8))));
       if (t > ENTER - 0.7) ui.skip.hidden = true; // nothing left to skip once the light takes over
       ui.flash.style.opacity = smooth(clamp01((t - (ENTER - 0.6)) / 0.6));

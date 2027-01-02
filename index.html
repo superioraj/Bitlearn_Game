@@ -54,6 +54,7 @@ html.no-crt .bar,html.no-crt .menu-panel{animation:none} /* 'CRT 효과'를 끄�
 
 <style>
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.view{display:flow-root} /* 화면 위쪽 여백이 페이지 밖으로 밀려나 스크롤이 생기지 않게 */
 .btn{border:1px solid var(--crt-dim);background:linear-gradient(180deg,#0c2110,#06130a);color:var(--crt);padding:6px 12px;font:400 15px/20px var(--pix);letter-spacing:0;cursor:pointer;border-radius:2px;min-height:34px;text-shadow:0 0 6px var(--crt-glow-soft);transition:color .12s,box-shadow .18s,border-color .12s}
 .btn:hover{border-color:var(--crt);color:var(--crt-bright);box-shadow:0 0 10px var(--crt-glow-soft),inset 0 0 12px rgba(125,255,84,.1);text-shadow:0 0 9px var(--crt-glow)}
 .btn:active{box-shadow:inset 0 0 16px rgba(125,255,84,.18)}
@@ -66,6 +67,7 @@ html.no-crt .bar,html.no-crt .menu-panel{animation:none} /* 'CRT 효과'를 끄�
 .row{display:flex;flex-wrap:wrap;gap:6px}
 .hint{font:400 15px/22px var(--pix);color:var(--muted)} /* 설명 문장은 본문과 같은 크기, 색만 한 단계 어둡게 */
 .screen{position:relative;overflow:hidden;border-radius:14px;background:#020703;box-shadow:0 0 0 1px var(--crt-dim),0 0 22px var(--crt-glow-soft),0 18px 50px rgba(0,0,0,.6)}
+@media (max-width:700px),(max-height:470px){body .screen{margin-left:-20px;margin-right:-20px;border-radius:0;box-shadow:0 -1px 0 var(--crt-dim),0 1px 0 var(--crt-dim)}} /* 폰: 화면을 좌우 끝까지 쓰고 옆 테두리선 없이 위아래 선만 */
 .chip-pcb{background:#0a0c0a;border:1px solid #1f261f;border-radius:4px;padding:10px 13px;display:inline-flex;box-shadow:0 0 18px rgba(255,48,56,.14)}
 .wordmark{height:30px;width:auto;display:block;filter:drop-shadow(0 0 3px rgba(255,48,56,.6));animation:emblem-glow 3.4s ease-in-out infinite} /* 엠블럼의 LED가 천천히 밝아졌다 어두워진다 */
 .led-off{fill:#2b1114}.led-on{fill:#ff3038}
@@ -87,7 +89,7 @@ canvas#gl{display:block;width:100%;height:100%}
 
 <style>
 /* 타이틀 화면: 위에 로고, 가운데에 비트런, 아래에 메뉴. 모두 가운데 정렬 */
-.menu{margin:26px 0 36px;height:clamp(600px,88vh,800px)}
+.menu{margin:26px 0 36px;height:clamp(540px,calc(100vh - 62px),800px);height:clamp(540px,calc(100dvh - 62px),800px)} /* 노트북 화면 높이에 맞춰 스크롤 없이 한 화면에 */
 .menu-stage{position:absolute;inset:0}
 .menu-panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px 20px 16px;pointer-events:none;
   background:linear-gradient(180deg,rgba(2,7,3,.92) 0%,rgba(2,7,3,0) 30%,rgba(2,7,3,0) 50%,rgba(2,7,3,.86) 74%,rgba(2,7,3,.96) 100%);animation:crt-flicker 6.5s steps(1,end) infinite}
@@ -113,7 +115,11 @@ canvas#gl{display:block;width:100%;height:100%}
 .menu-item.picked span{color:var(--text)!important} /* the description sits under the list, outside the blinking entry */
 .menu-foot{margin-top:12px;font:400 12px/18px var(--pix-s);color:var(--muted)}
 /* 오프닝(js/intro.js): 크레딧, 부품이 하나씩 끼워지는 조립, 비트 세계로 들어가는 0과 1의 흐름, 섬광 뒤에 메뉴 */
-.menu.intro-on .menu-panel{visibility:hidden}.menu.intro-on .loadmsg{display:none}
+/* 오프닝 동안은 틀을 벗고 화면 전체를 씀: 폰 세로 화면과 노트북 화면 어디서나 가득 차고, 테두리선이 없음 */
+.menu.intro-on{position:fixed;inset:0;z-index:7;margin:0;height:auto;display:block;border-radius:0;box-shadow:none}
+.menu.intro-on .menu-stage{position:absolute;inset:0;height:auto;border:0}
+.menu.intro-on .menu-panel,.menu.intro-on .loadmsg{display:none}
+html.intro-lock,html.intro-lock body{overflow:hidden}
 .menu.arrive .menu-panel{animation:menu-arrive 1.2s ease-out}
 @keyframes menu-arrive{0%{filter:brightness(3.2) blur(3px)}100%{filter:brightness(1) blur(0)}}
 .intro{position:absolute;inset:0;z-index:3;overflow:hidden;border-radius:inherit;font:400 15px/20px var(--pix);color:var(--crt)}
@@ -135,12 +141,17 @@ canvas#gl{display:block;width:100%;height:100%}
 @keyframes i-lock{0%{transform:scale(2.4);opacity:0}25%{transform:scale(1.5);opacity:1}55%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:0}}
 .i-status{position:absolute;left:50%;bottom:15%;transform:translateX(-50%);margin:0;padding:4px 16px;white-space:nowrap;font:700 24px/30px var(--pix-s);letter-spacing:3px;color:var(--crt-bright);text-shadow:0 0 14px var(--crt-glow)}
 .i-status.corner{left:18px;top:16px;bottom:auto;transform:none;padding:0}
-.i-flash{position:absolute;inset:0;z-index:2;background:#f1ffe6;opacity:0;pointer-events:none}
-.i-skip{position:absolute;right:16px;bottom:14px;opacity:.75}
+.i-flash{position:fixed;inset:0;z-index:2;background:#f1ffe6;opacity:0;pointer-events:none} /* 오프닝이 끝나 틀로 돌아간 뒤에도 빛은 화면 전체에서 걷힘 */
+.i-skip{position:absolute;right:16px;bottom:calc(14px + env(safe-area-inset-bottom,0px));opacity:.75}
+/* 낮은 화면(작은 노트북, 가로로 든 폰): 여백과 글자를 한 단계 줄여 메뉴가 한 화면에 들어오게 */
+@media (min-width:701px) and (max-height:700px){.menu{margin:14px 0 18px;height:clamp(430px,calc(100vh - 32px),800px);height:clamp(430px,calc(100dvh - 32px),800px)}.menu-panel{padding:16px 20px 10px}.menu-panel h1{margin-top:10px}
+  .menu-panel .wordmark{width:min(274px,calc(100vw - 92px))}.tagline{margin-top:8px}.menu-item{padding:2px 12px}.menu-item b{font:700 24px/30px var(--pix-s);letter-spacing:1px}.menu-list{padding-bottom:30px}.menu-foot{margin-top:8px}}
+@media (min-width:701px) and (max-height:470px){.menu{margin:8px 0;height:clamp(320px,calc(100vh - 16px),800px);height:clamp(320px,calc(100dvh - 16px),800px)}.boot,.menu-foot,.tagline{display:none}.i-status{bottom:7%}.menu-panel{padding-top:12px}.menu-panel h1{margin-top:0}.menu-panel .wordmark{width:196px}}
 @media (max-width:700px){.menu{height:auto;display:flex;flex-direction:column}.menu-stage{position:relative;height:250px;border-bottom:1px solid var(--line)}.menu-panel{position:static;background:none;padding:18px 12px 16px;pointer-events:auto}
   .menu-panel h1{margin-top:12px}.menu-list{margin-top:18px;padding-bottom:0}.menu-item b{font:700 24px/30px var(--pix-s);letter-spacing:1px}.menu-item b::before,.menu-item b::after{display:none}.menu-item span{position:static;opacity:1;color:var(--muted)}
-  .menu.intro-on{display:block;height:clamp(460px,76vh,620px)}.menu.intro-on .menu-stage{position:absolute;inset:0;height:auto;border:0}.menu.intro-on .menu-panel{display:none}
-  .i-credit b{font:700 24px/30px var(--pix-s)}.i-credit b::after{width:8px;height:20px}.i-status{font:700 12px/16px var(--pix-s);letter-spacing:2px}.i-status.corner{left:12px;top:12px}.i-hud{left:12px;top:12px}.i-log{left:12px;bottom:12px}.i-skip{right:12px;bottom:10px}.i-bar{width:140px}.menu-item.picked span{color:inherit!important}.menu-foot{display:none}}
+  .i-credit b{font:700 36px/42px var(--pix-s);letter-spacing:2px;min-height:42px}.i-credit b::after{width:12px;height:28px;margin-left:8px;vertical-align:-3px}
+  .i-status{bottom:20%;letter-spacing:2px}.i-status.corner{left:14px;top:14px;font:700 12px/16px var(--pix-s)}.i-hud{left:14px;top:14px}.i-log{left:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+  .i-skip{right:14px;bottom:calc(12px + env(safe-area-inset-bottom,0px));min-height:40px;padding:8px 14px}.i-bar{width:160px}.menu-item.picked span{color:inherit!important}.menu-foot{display:none}}
 </style>
 <section class="view" id="view-menu">
   <div class="menu screen">

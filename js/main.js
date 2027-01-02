@@ -171,7 +171,7 @@ function start(saved) {
   function resize() {
     W = Math.max(1, stageEl.clientWidth); H = Math.max(1, stageEl.clientHeight); ratio = Math.min(2, window.devicePixelRatio || 1);
     camera.aspect = W / H;
-    if (view === 'menu' && W > 700 && !(intro && intro.active)) camera.setViewOffset(W, H, 0, H * 0.13, W, H); else camera.clearViewOffset(); // on the title screen the robot stands between the logo and the menu
+    if (view === 'menu' && W > 700 && !(intro && intro.active)) camera.setViewOffset(W, H, 0, H * (H < 470 ? 0.2 : 0.13), W, H); else camera.clearViewOffset(); // on the title screen the robot stands between the logo and the menu
     camera.updateProjectionMatrix(); if (game) game.resize(W, H);
     const u = inkMat.uniforms, ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss);
     renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); rt.setSize(rw, rh); u.texelR.value.set(1 / rw, 1 / rh); u.thickR.value = ss * 0.9; pixelApplied = ui.pixel;
@@ -334,7 +334,7 @@ function start(saved) {
       u.tColor.value = rt.texture; u.tDepth.value = rt.depthTexture; u.levels.value = 0; u.mixed.value = 0;
       renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam); return;
     }
-    if (ui.botPixel) { // Bitrun in pixels too: everything goes through the small pass
+    if (ui.botPixel && !(view === 'menu' && intro && intro.active)) { // Bitrun in pixels too: everything goes through the small pass (never in the opening: there the robot is always the real 3D model)
       u.tColor.value = rtPix.texture; u.tDepth.value = rtPix.depthTexture; u.levels.value = COLOR_LEVELS; u.mixed.value = 0;
       renderer.setRenderTarget(rtPix); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam); return;
     }
@@ -371,7 +371,8 @@ function start(saved) {
     if (opening) intro.update(dt, W, H);
     else if (view === 'menu') { // the camera drifts slowly across the front of the robot
       if (!reduceMotion) orbit = 0.55 + 0.45 * Math.sin(clock.elapsedTime * 0.22);
-      const r = W > 700 ? 7.4 : 5.2; camera.position.set(controls.target.x + Math.sin(orbit) * r, 1.9, controls.target.z + Math.cos(orbit) * r); camera.lookAt(controls.target);
+      const r = W <= 700 ? 5.2 : H < 470 ? 10 : 7.4; camera.position.set( // smaller on a low, wide screen (a phone on its side), where the menu needs the room
+        controls.target.x + Math.sin(orbit) * r, 1.9, controls.target.z + Math.cos(orbit) * r); camera.lookAt(controls.target);
     } else {
       if (camTween) { camTween.t = Math.min(1, camTween.t + dt / 0.45); const k = camTween.t * camTween.t * (3 - 2 * camTween.t); camera.position.lerpVectors(camTween.from, camTween.to, k); if (camTween.t >= 1) camTween = null; }
       controls.update();
