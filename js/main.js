@@ -11,7 +11,8 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const SCALE = 10, STORE = 'bitrun-settings';
 const LOD_INFO = [{ tris: 20080, calls: 20 }, { tris: 7007, calls: 20 }, { tris: 4147, calls: 17 }];
 const PARTS = ['body', 'leg_L_0', 'leg_L_1', 'leg_R_0', 'leg_R_1'], VIEW_NAMES = ['menu', 'single', 'simulation', 'options'];
-const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true };
+const DEFAULTS = { lang: 'ko', lod: 0, ink: true, shadows: true, pixel: true, crt: true };
+const COLOR_LEVELS = 8; // pixel screen: steps per colour channel (an ordered dither fills in between)
 const ui = { ...DEFAULTS, drive: 'stop', rev: 1.5, hit: false, sock: false, wire: false, part: 'all', colors: Object.fromEntries(PARTS.map(k => [k, '#009999'])), face: 'HAPPY', custom: null, health: 3, yaw: 0, pitch: 0 };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -31,10 +32,14 @@ function applyLang() {
 function start(saved) {
   try { Object.assign(ui, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* storage can be missing; defaults are fine */ }
   if (saved && saved.ui) { const keep = ui.colors; Object.assign(ui, saved.ui); ui.colors = { ...keep, ...(saved.ui.colors || {}) }; }
-  if (!STR[ui.lang]) ui.lang = 'ko'; if (![0, 1, 2].includes(ui.lod)) ui.lod = 0; ui.ink = !!ui.ink; ui.shadows = !!ui.shadows;
-  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows })); } catch (e) { /* not saved this time */ } };
+  if (!STR[ui.lang]) ui.lang = 'ko'; if (![0, 1, 2].includes(ui.lod)) ui.lod = 0; for (const k of ['ink', 'shadows', 'pixel', 'crt']) ui[k] = !!ui[k];
+  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify({ lang: ui.lang, lod: ui.lod, ink: ui.ink, shadows: ui.shadows, pixel: ui.pixel, crt: ui.crt })); } catch (e) { /* not saved this time */ } };
   window.claude?.hot?.snapshot?.(() => ({ ui: { ...ui, drive: 'stop' } }));
-  applyLang();
+  const applyChrome = () => { // what the settings change outside the 3D view
+    document.documentElement.classList.toggle('no-crt', !ui.crt);
+    $$('[data-setting]').forEach(row => row.querySelectorAll('.btn').forEach(b => b.setAttribute('aria-pressed', String(!!ui[row.dataset.setting] === (b.dataset.value === '1')))));
+  };
+  applyLang(); applyChrome();
 
   const viewport = $('#viewport'), menuStage = $('#menuStage'), gameStage = $('#gameStage'), canvas = $('#gl'), loadmsgs = $$('.loadmsg');
   const setLoadMsg = text => loadmsgs.forEach(el => { el.hidden = !text; if (text) { el.removeAttribute('data-i18n'); el.textContent = text; } });
@@ -47,7 +52,7 @@ function start(saved) {
     if (!VIEW_NAMES.includes(name)) name = 'menu';
     if (renderer && view === 'simulation' && name !== 'simulation') { setDrive('stop'); trigger(false); pressed.clear(); }
     if (game && view === 'single' && name !== 'single') game.pause();
-    view = name;
+    const from = view; view = name;
     for (const v of VIEW_NAMES) $('#view-' + v).hidden = v !== name;
     $('#bar').hidden = name === 'menu'; $('#barTitle').textContent = t().titles[name] || '';
     const target = { menu: menuStage, simulation: viewport, single: gameStage }[name];
@@ -57,8 +62,18 @@ function start(saved) {
     if (name === 'simulation' && controls) camera.position.fromArray(VIEWS.q).add(controls.target);
     if (location.hash.slice(1) !== name && !(name === 'menu' && !location.hash)) { try { location.hash = name; } catch (e) { /* the hash is a convenience only */ } }
     window.scrollTo(0, 0);
+    if (name === 'menu' && finePointer) focusMenu(Math.max(0, ['single', 'simulation', 'options'].indexOf(from))); // the cursor returns to the entry you came back from
   }
   document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) show(b.dataset.go); });
+  // the menu works like a terminal list: up and down move the cursor, Enter runs the entry
+  const menuItems = $$('#menuList .menu-item'), finePointer = matchMedia('(pointer: fine)').matches;
+  const focusMenu = i => menuItems[(i + menuItems.length) % menuItems.length].focus({ preventScroll: true });
+  menuItems.forEach(b => b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') b.focus({ preventScroll: true }); }));
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape' && view === 'options') { show('menu'); return; }
+    if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault(); const i = menuItems.indexOf(document.activeElement); focusMenu(i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1));
+  });
   addEventListener('hashchange', () => { const name = location.hash.slice(1) || 'menu'; if (name !== view) show(name); });
 
   if (!renderer) { show(location.hash.slice(1) || 'menu'); wireSettings(); return; }
@@ -78,32 +93,33 @@ function start(saved) {
   const gridCanvas = document.createElement('canvas'); gridCanvas.width = gridCanvas.height = 512;
   const gridTex = new THREE.CanvasTexture(gridCanvas); gridTex.wrapS = gridTex.wrapT = THREE.RepeatWrapping; gridTex.repeat.set(80, 80); gridTex.anisotropy = renderer.capabilities.getMaxAnisotropy(); gridTex.colorSpace = THREE.SRGBColorSpace;
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshBasicMaterial({ map: gridTex })); ground.rotation.x = -Math.PI / 2; scene.add(ground); // unlit, so the mat keeps the page's own colours
-  const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.22 })); shadowCatcher.rotation.x = -Math.PI / 2; shadowCatcher.position.y = 0.002; shadowCatcher.receiveShadow = true; scene.add(shadowCatcher);
-  const inkColor = new THREE.Color();
-  function applyTheme() {
+  const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.6 })); shadowCatcher.rotation.x = -Math.PI / 2; shadowCatcher.position.y = 0.002; shadowCatcher.receiveShadow = true; scene.add(shadowCatcher);
+  const inkColor = new THREE.Color(0x010402);
+  { // the mat takes the page's phosphor colours
     const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
-    scene.background = new THREE.Color(v('--paper')); scene.fog = new THREE.Fog(scene.background, 8, 22); inkColor.set(v('--pcb')); // ink stays dark in both themes
-    const g = gridCanvas.getContext('2d'); g.fillStyle = v('--panel'); g.fillRect(0, 0, 512, 512);
-    g.strokeStyle = v('--line'); g.globalAlpha = 0.55; g.lineWidth = 1.5; g.beginPath(); for (let i = 1; i < 10; i++) { g.moveTo(i * 51.2, 0); g.lineTo(i * 51.2, 512); g.moveTo(0, i * 51.2); g.lineTo(512, i * 51.2); } g.stroke();
-    g.globalAlpha = 0.6; g.strokeStyle = v('--teal'); g.lineWidth = 3; g.strokeRect(0, 0, 512, 512); g.globalAlpha = 1; gridTex.needsUpdate = true;
+    scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(scene.background, 8, 22);
+    const g = gridCanvas.getContext('2d'); g.fillStyle = '#020703'; g.fillRect(0, 0, 512, 512);
+    g.strokeStyle = v('--line') || '#1c4a1d'; g.globalAlpha = 0.8; g.lineWidth = 2; g.beginPath(); for (let i = 1; i < 10; i++) { g.moveTo(i * 51.2, 0); g.lineTo(i * 51.2, 512); g.moveTo(0, i * 51.2); g.lineTo(512, i * 51.2); } g.stroke();
+    g.globalAlpha = 0.9; g.strokeStyle = v('--crt-dim') || '#2f8a2a'; g.lineWidth = 4; g.strokeRect(0, 0, 512, 512); g.globalAlpha = 1; gridTex.needsUpdate = true;
   }
-  applyTheme();
-  new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
-  // ink outline pass: depth curvature marks part edges and the silhouette, flat slopes stay clean
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }); rt.depthTexture = new THREE.DepthTexture(2, 2); rt.depthTexture.type = THREE.UnsignedIntType; // multisampled, so silhouettes such as the planet's horizon stay smooth
+  // post pass. Outline: depth curvature marks part edges and the silhouette, flat slopes stay clean.
+  // Pixel screen: the scene is drawn small (rtPix), its colours are cut to a few steps with an ordered dither, and the canvas is scaled up without smoothing.
+  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }); rt.depthTexture = new THREE.DepthTexture(2, 2); rt.depthTexture.type = THREE.UnsignedIntType;
+  const rtPix = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); rtPix.depthTexture = new THREE.DepthTexture(2, 2); rtPix.depthTexture.type = THREE.UnsignedIntType;
   const inkMat = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false,
-    uniforms: { tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture }, texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 200 }, fade: { value: new THREE.Vector2(16, 30) }, ink: { value: inkColor }, thick: { value: 1 } },
+    uniforms: { tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture }, texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 200 }, fade: { value: new THREE.Vector2(16, 30) }, edge: { value: new THREE.Vector2(0.006, 0.016) }, ink: { value: inkColor }, thick: { value: 1 }, inkOn: { value: 1 }, levels: { value: 0 } },
     vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-    fragmentShader: `uniform sampler2D tColor,tDepth;uniform vec2 texel,fade;uniform float near,far,thick;uniform vec3 ink;varying vec2 vUv;
+    fragmentShader: `uniform sampler2D tColor,tDepth;uniform vec2 texel,fade,edge;uniform float near,far,thick,inkOn,levels;uniform vec3 ink;varying vec2 vUv;
+      float bayer2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
       float lin(vec2 uv){float z=texture2D(tDepth,uv).r*2.-1.;return 2.*near*far/(far+near-z*(far-near));}
       void main(){vec4 c=texture2D(tColor,vUv);float d=lin(vUv),e=0.;
         for(int i=0;i<4;i++){float a=float(i)*.7853982;vec2 o=vec2(cos(a),sin(a))*texel*thick;e=max(e,abs(lin(vUv+o)+lin(vUv-o)-2.*d));}
-        float k=smoothstep(.006,.016,e/d)*(1.-smoothstep(fade.x,fade.y,d));
+        float k=smoothstep(edge.x,edge.y,e/d)*(1.-smoothstep(fade.x,fade.y,d))*inkOn;
         gl_FragColor=vec4(mix(c.rgb,ink,k*.85),1.);
         #include <colorspace_fragment>
+        if(levels>0.){vec2 p=gl_FragCoord.xy;float b=bayer2(.5*p)*.25+bayer2(p);vec3 q=clamp((gl_FragColor.rgb-.035)/.965,0.,1.);gl_FragColor.rgb=floor(q*levels+(b-.5)*.8+.5)/levels;} // near-black stays black, so the dither does not speckle the dark
       }`
   });
   const quadScene = new THREE.Scene(), quadCam = new THREE.Camera(); quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), inkMat));
@@ -111,10 +127,19 @@ function start(saved) {
   let W = 1, H = 1, ratio = 1;
   function resize() {
     W = Math.max(1, stageEl.clientWidth); H = Math.max(1, stageEl.clientHeight); ratio = Math.min(2, window.devicePixelRatio || 1);
-    renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); camera.aspect = W / H;
+    camera.aspect = W / H;
     if (view === 'menu' && W > 700) camera.setViewOffset(W, H, -W * 0.17, 0, W, H); else camera.clearViewOffset(); // on the menu the robot stands to the right of the panel
     camera.updateProjectionMatrix(); if (game) game.resize(W, H);
-    const ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss); rt.setSize(rw, rh); inkMat.uniforms.texel.value.set(1 / rw, 1 / rh); inkMat.uniforms.thick.value = ss * 0.9;
+    const u = inkMat.uniforms; canvas.classList.toggle('pixel', ui.pixel);
+    if (ui.pixel) { // one game pixel covers 3 CSS pixels (2 on a narrow screen)
+      const px = W >= 700 ? 3 : 2, pw = Math.max(1, Math.round(W / px)), ph = Math.max(1, Math.round(H / px));
+      renderer.setPixelRatio(1); renderer.setSize(pw, ph, false); rtPix.setSize(pw, ph); u.texel.value.set(1 / pw, 1 / ph); u.thick.value = 1; u.edge.value.set(0.012, 0.03);
+      document.documentElement.style.setProperty('--scan', px + 'px'); // the scanlines fall in step with the pixel rows
+    } else {
+      renderer.setPixelRatio(ratio); renderer.setSize(W, H, false);
+      const ss = Math.max(1.5, ratio), rw = Math.round(W * ss), rh = Math.round(H * ss); rt.setSize(rw, rh); u.texel.value.set(1 / rw, 1 / rh); u.thick.value = ss * 0.9; u.edge.value.set(0.006, 0.016);
+      document.documentElement.style.removeProperty('--scan');
+    }
   }
   function mount(container) { if (canvas.parentElement !== container) container.prepend(canvas); stageEl = container; resize(); }
   const ro = new ResizeObserver(resize); ro.observe(viewport); ro.observe(menuStage); ro.observe(gameStage);
@@ -169,8 +194,9 @@ function start(saved) {
     hud(); clipRead();
     $$('#lods .btn, #quality .btn').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.lod === ui.lod)));
     $$('[data-toggle]').forEach(b => b.setAttribute('aria-pressed', String(!!ui[b.dataset.toggle])));
-    $$('[data-setting]').forEach(row => row.querySelectorAll('.btn').forEach(b => b.setAttribute('aria-pressed', String(!!ui[row.dataset.setting] === (b.dataset.value === '1')))));
+    applyChrome();
     sun.castShadow = ui.shadows; shadowCatcher.visible = ui.shadows;
+    if (canvas.classList.contains('pixel') !== ui.pixel) resize();
     const targets = ui.part === 'all' ? PARTS : [ui.part], current = targets.every(k => ui.colors[k].toLowerCase() === ui.colors[targets[0]].toLowerCase()) ? ui.colors[targets[0]].toLowerCase() : '';
     $$('#swatches .swatch[data-color]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color.toLowerCase() === current)));
     $$('#parts .part').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.part === ui.part)); const dot = b.querySelector('i'); if (dot) dot.style.background = ui.colors[b.dataset.part]; });
@@ -248,15 +274,17 @@ function start(saved) {
   function wireSettings() {
     $('#langs').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui.lang = b.dataset.lang; persist(); applyLang(); $('#barTitle').textContent = t().titles[view] || ''; if (renderer) applyUI(); });
     $('#quality').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; if (renderer) setLOD(+b.dataset.lod); });
-    $$('[data-setting]').forEach(row => row.addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui[row.dataset.setting] = b.dataset.value === '1'; persist(); if (renderer) applyUI(); }));
-    $('#resetBtn').addEventListener('click', () => { const lodChanged = ui.lod !== DEFAULTS.lod; Object.assign(ui, DEFAULTS); try { localStorage.removeItem(STORE); } catch (e) { /* nothing was stored */ } applyLang(); $('#barTitle').textContent = t().titles[view] || ''; if (renderer) { applyUI(); if (lodChanged) setLOD(DEFAULTS.lod); } });
+    $$('[data-setting]').forEach(row => row.addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui[row.dataset.setting] = b.dataset.value === '1'; persist(); applyChrome(); if (renderer) applyUI(); }));
+    $('#resetBtn').addEventListener('click', () => { const lodChanged = ui.lod !== DEFAULTS.lod; Object.assign(ui, DEFAULTS); try { localStorage.removeItem(STORE); } catch (e) { /* nothing was stored */ } applyLang(); applyChrome(); $('#barTitle').textContent = t().titles[view] || ''; if (renderer) { applyUI(); if (lodChanged) setLOD(DEFAULTS.lod); } });
   }
   wireSettings();
 
   // one frame of any scene, with the ink outline when it is switched on
   function draw(sc, cam, fadeFrom = 16, fadeTo = 30) { // the outline fades out between these distances (metres)
-    if (ui.ink) { inkMat.uniforms.near.value = cam.near; inkMat.uniforms.far.value = cam.far; inkMat.uniforms.fade.value.set(fadeFrom, fadeTo); renderer.setRenderTarget(rt); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam); }
-    else { renderer.setRenderTarget(null); renderer.render(sc, cam); }
+    if (!ui.ink && !ui.pixel) { renderer.setRenderTarget(null); renderer.render(sc, cam); return; }
+    const u = inkMat.uniforms, target = ui.pixel ? rtPix : rt;
+    u.tColor.value = target.texture; u.tDepth.value = target.depthTexture; u.near.value = cam.near; u.far.value = cam.far; u.fade.value.set(fadeFrom, fadeTo); u.inkOn.value = ui.ink ? 1 : 0; u.levels.value = ui.pixel ? COLOR_LEVELS : 0;
+    renderer.setRenderTarget(target); renderer.render(sc, cam); renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
   }
 
   // ---- frame loop ----
@@ -265,7 +293,7 @@ function start(saved) {
   function frame() {
     requestAnimationFrame(frame);
     const dt = Math.min(clock.getDelta(), 0.05);
-    if (view === 'single') { if (game) { game.update(dt); draw(game.scene, game.camera, 12, 20); } return; } // in the game the outline stops short of the horizon, 24 m away
+    if (view === 'single') { if (game) { game.update(dt); draw(game.scene, game.camera, 14, 26); } return; } // in the game only nearby things are outlined
     if (view !== 'menu' && view !== 'simulation') return; // nothing to draw on the text screens
     if (bot) {
       const mv = bot.update(dt); bot.root.rotation.y += mv.yaw; // treadmill: the robot turns in place and the mat slides under it

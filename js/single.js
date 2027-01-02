@@ -1,87 +1,118 @@
-// Single: a third-person shooter sketch. One Bitrun holds a small planet against waves of alien bugs.
-// The robot stays on top of the planet and the planet turns under it, so the camera never has to chase it.
+// Single: a third-person shooter sketch. Bitrun has entered the bit world, a flat land made of 0 and 1.
+// Other numbers and symbols break in; the LED laser turns them back into bits.
+// Everything the player fights is a 5 x 7 pixel glyph built from small boxes, so the scene stays a pixel game in 3D.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBitrunCharacter } from './bitrun-character.js';
 
-const R = 70;                                        // planet radius, metres
-const MOVE = { forward: 4.4, back: 3, turn: 2.6 };   // m/s, m/s, rad/s
-const BOLT_RADIUS = [0.14, 0.22, 0.34];              // how fat each bolt is for hit tests (normal, medium, strong)
-const BOLT_HEIGHT = 0.42;                            // bolts settle at this height above the ground and follow the planet's curve
-const KINDS = {
-  runner: { hp: 1, speed: 3.0, scale: 1, radius: 0.55, tint: 0xffffff },
-  brute: { hp: 4, speed: 2.3, scale: 1.8, radius: 0.95, tint: 0xd9a8ff }
+const MOVE = { forward: 4.6, back: 3.2, turn: 2.6 }; // m/s, m/s, rad/s
+const DAMAGE = [1, 4, 12];                           // what a bolt takes off: tap, charged 2 s, charged 3 s. It passes through enemies until it is spent
+const BOLT_RADIUS = [0.16, 0.26, 0.42];              // how fat each bolt is for hit tests
+const BOLT_HEIGHT = 0.7;                             // bolts level out at this height; hits are tested on the ground plane only
+const SPAWN = [26, 34], FOG = [18, 46];              // enemies appear out of the dark between these distances (m)
+const BEST_KEY = 'bitrun-best';
+const GREEN = 0x7dff54, AMBER = 0xffb000, AMBER_BRIGHT = 0xffd27f;
+
+// 5 x 7 pixel font: what the invaders (and the bits they turn into) are made of
+const FONT = {
+  0: ['01110', '10001', '10011', '10101', '11001', '10001', '01110'], 1: ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  2: ['01110', '10001', '00001', '00010', '00100', '01000', '11111'], 3: ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  4: ['00010', '00110', '01010', '10010', '11111', '00010', '00010'], 5: ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
+  6: ['00110', '01000', '10000', '11110', '10001', '10001', '01110'], 7: ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  8: ['01110', '10001', '10001', '01110', '10001', '10001', '01110'], 9: ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
+  '!': ['00100', '00100', '00100', '00100', '00100', '00000', '00100'], '?': ['01110', '10001', '00001', '00010', '00100', '00000', '00100'],
+  '#': ['01010', '01010', '11111', '01010', '11111', '01010', '01010']
 };
-const UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const UNIT = 0.2; // one font pixel is a 0.2 m box: a glyph stands 1.0 m wide and 1.4 m tall
+// enemies other than digits. A digit's hit points are its value minus one, and it gets faster as it shrinks.
+const SYMBOLS = {
+  '!': { hp: 1, speed: 2.4, radius: 0.45, scale: 1.0, score: 40 },   // stops, then charges in a straight line
+  '?': { hp: 2, speed: 2.7, radius: 0.55, scale: 1.0, score: 60 },   // blinks away and comes back somewhere else
+  '#': { hp: 6, speed: 1.5, radius: 0.9, scale: 1.5, score: 120 }    // slow wall: a bolt that hits it stops there
+};
+const digitSpeed = v => 3.3 - v * 0.17;
 
 export function createSingleGame({ stage, loadModel, settings, strings, environment }) {
   const $ = s => stage.querySelector(s);
-  const el = { wave: $('#gWave'), kills: $('#gKills'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), button: $('#gBtn'), hint: $('#gHint'), banner: $('#gBanner') };
+  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), hint: $('#gHint'), banner: $('#gBanner') };
 
-  // ---- scene: space, a sun, the planet and what lies on it ----
-  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x10122b); scene.environment = environment; scene.environmentIntensity = 0.3;
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
-  scene.add(new THREE.HemisphereLight(0xd5dcff, 0x3b3652, 0.95));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 1.7); sun.position.set(-7, 11, 3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 0.5, far: 40 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03; scene.add(sun);
+  // ---- scene: darkness, the ground of bits, and big bits adrift in the sky ----
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(0x020703, FOG[0], FOG[1]);
+  scene.environment = environment; scene.environmentIntensity = 0.35;
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
+  scene.add(new THREE.HemisphereLight(0xe4ffd8, 0x123a18, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(-5, 9, -4); scene.add(sun);
 
-  const world = new THREE.Group(); world.position.y = -R; scene.add(world); // everything fixed to the planet lives here
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(R, 128, 80), new THREE.MeshLambertMaterial({ color: 0xb9bbcf })); planet.receiveShadow = true; world.add(planet);
-  let seed = 20261230; const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; // fixed layout every run
-  const randomUnit = out => { const u = rand() * 2 - 1, a = rand() * Math.PI * 2, s = Math.sqrt(1 - u * u); return out.set(s * Math.cos(a), u, s * Math.sin(a)); };
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  const craters = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 40), new THREE.MeshLambertMaterial({ color: 0x9c9eb6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 260);
-  for (let i = 0; i < craters.count; i++) { do randomUnit(v); while (v.y > 0.996); q.setFromUnitVectors(Z, v); const r = 0.6 + rand() * 1.9; m4.compose(v.clone().multiplyScalar(R + 0.015), q, sc.set(r, r, 1)); craters.setMatrixAt(i, m4); }
-  craters.receiveShadow = true; world.add(craters);
-  const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x80829a, flatShading: true }), 520);
-  for (let i = 0; i < rocks.count; i++) {
-    do randomUnit(v); while (v.y > 0.9985); // keep the landing spot clear
-    const s = 0.18 + rand() * rand() * 1.1; q.setFromUnitVectors(UP, v).multiply(new THREE.Quaternion().setFromAxisAngle(UP, rand() * 6.28));
-    m4.compose(v.clone().multiplyScalar(R + s * 0.25), q, sc.set(s * (0.8 + rand() * 0.6), s * (0.6 + rand() * 0.5), s * (0.8 + rand() * 0.6))); rocks.setMatrixAt(i, m4);
+  // ground: every square metre holds a 0 or a 1 that flips now and then; a heavier line marks every eighth cell (a byte)
+  const groundMat = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, player: { value: new THREE.Vector2() }, lit: { value: new THREE.Color(GREEN) }, fogRange: { value: new THREE.Vector2(FOG[0], FOG[1]) }, ripples: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, -99, 0)) } },
+    vertexShader: 'varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+    fragmentShader: `uniform float time;uniform vec2 player,fogRange;uniform vec3 lit;uniform vec4 ripples[6];varying vec3 vW;
+      float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+      float digit(vec2 uv,float bit){vec2 g=floor(uv*vec2(5.,7.));if(g.x<1.||g.x>3.||g.y<1.||g.y>5.)return 0.;float cx=g.x-1.,cy=g.y-1.;
+        float zero=(cx==1.&&cy>0.&&cy<4.)?0.:1.;float one=(cx==1.||cy==0.||(cx==0.&&cy==3.))?1.:0.;return mix(zero,one,bit);}
+      void main(){
+        vec2 p=vec2(-vW.x,vW.z),cell=floor(p),uv=fract(p);                // the digits read upright when you look along +Z
+        float h=hash(cell),clock=time*(.12+.45*h)+h*10.;
+        float bit=step(.5,hash(cell+floor(clock)*17.)),fresh=pow(1.-fract(clock),8.);
+        float w=fwidth(p.x)+fwidth(p.y),detail=1.-smoothstep(.1,.32,w);   // far away the digits melt into an even glow
+        float g=digit(uv,bit);
+        float level=g*detail*(.07+.07*step(.8,h)+.3*fresh*step(.5,h))+(1.-detail)*.02;
+        vec2 byteLine=abs(fract(p/8.)-.5)*8.;                               // lines at 4, 12, 20 ... so the start point is clear of them
+        level=max(level,(1.-smoothstep(.03,.05+w,min(byteLine.x,byteLine.y)))*.07*(1.-smoothstep(10.,30.,distance(vW.xz,player))));
+        level*=1.+.7*(1.-smoothstep(1.5,7.,distance(vW.xz,player)));      // the ground glows a little around the robot
+        for(int i=0;i<6;i++){vec4 r=ripples[i];float age=time-r.z;if(age<0.||age>1.4)continue;
+          float ring=abs(distance(vW.xz,r.xy)-age*9.);level+=r.w*(1.-smoothstep(0.,1.3,ring))*(1.-age/1.4)*(.2+.8*g);}
+        float fog=1.-smoothstep(fogRange.x,fogRange.y,distance(vW,cameraPosition));
+        gl_FragColor=vec4(lit*clamp(level,0.,1.)*fog,1.);
+        #include <colorspace_fragment>
+      }`
+  });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220).rotateX(-Math.PI / 2), groundMat); ground.frustumCulled = false; scene.add(ground);
+
+  // glyph meshes: one box per run of lit pixels in a row. The glyph stands on y = 0, centred, facing +Z.
+  const GEO = {};
+  for (const [ch, rows] of Object.entries(FONT)) {
+    const boxes = [];
+    rows.forEach((row, r) => { for (let c = 0; c < 5; c++) { if (row[c] !== '1') continue; let n = 1; while (c + n < 5 && row[c + n] === '1') n++; boxes.push(new THREE.BoxGeometry(n * UNIT, UNIT, UNIT * 1.2).translate((c + n / 2 - 2.5) * UNIT, (6.5 - r) * UNIT, 0)); c += n; } });
+    GEO[ch] = mergeGeometries(boxes);
   }
-  rocks.castShadow = true; rocks.receiveShadow = true; world.add(rocks);
-  const starPos = new Float32Array(700 * 3); for (let i = 0; i < 700; i++) { randomUnit(v).multiplyScalar(420); starPos.set([v.x, v.y, v.z], i * 3); }
-  const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  world.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe8ecff, size: 1.6, sizeAttenuation: false, depthWrite: false, fog: false })));
-  const giant = new THREE.Group(); giant.position.set(210, 150, 330); giant.rotation.set(0.5, 0, 0.35);
-  giant.add(new THREE.Mesh(new THREE.SphereGeometry(42, 40, 24), new THREE.MeshBasicMaterial({ color: 0xe6b07c })), new THREE.Mesh(new THREE.RingGeometry(56, 78, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf2dcb8, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })));
-  world.add(giant);
-  const reticle = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.34, 28), new THREE.MeshBasicMaterial({ color: 0xff3038, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); reticle.visible = false; scene.add(reticle);
+  const lit = color => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.55 });
+  const MAT = { digit: lit(AMBER), symbol: lit(AMBER_BRIGHT), flash: new THREE.MeshBasicMaterial({ color: 0xffffff }), bit: new THREE.MeshBasicMaterial({ color: GREEN }), sky: new THREE.MeshBasicMaterial({ color: 0x1b6a1c, fog: false }), shadow: new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.7, depthWrite: false }) };
+  const blobGeo = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
 
-  // ---- alien bug: an original six-legged critter built from a few primitives ----
-  const tint = (g, hex) => { const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
-  const SHELL = 0x9bd13b, DARK = 0x4f7a1c, EYE = 0xffe14a;
-  const bugBody = mergeGeometries([
-    tint(new THREE.SphereGeometry(0.34, 14, 10).scale(1, 0.62, 1.45).translate(0, 0.32, -0.05), SHELL),
-    tint(new THREE.SphereGeometry(0.2, 12, 8).translate(0, 0.3, 0.5), SHELL),
-    tint(new THREE.SphereGeometry(0.06, 8, 6).translate(0.1, 0.38, 0.65), EYE), tint(new THREE.SphereGeometry(0.06, 8, 6).translate(-0.1, 0.38, 0.65), EYE),
-    ...[0.18, -0.08, -0.34].map((z, i) => tint(new THREE.ConeGeometry(0.075, 0.3 - i * 0.04, 6).rotateX(-0.5).translate(0, 0.58 - i * 0.03, z), DARK)),
-    tint(new THREE.ConeGeometry(0.04, 0.22, 5).rotateX(1.9).translate(0.09, 0.2, 0.72), DARK), tint(new THREE.ConeGeometry(0.04, 0.22, 5).rotateX(1.9).translate(-0.09, 0.2, 0.72), DARK)
-  ]);
-  const leg = (side, z) => tint(new THREE.BoxGeometry(0.055, 0.36, 0.055).rotateZ(-side * 0.75).translate(side * 0.36, 0.15, z), DARK);
-  const legsA = mergeGeometries([leg(1, 0.28), leg(-1, -0.02), leg(1, -0.32)]), legsB = mergeGeometries([leg(-1, 0.28), leg(1, -0.02), leg(-1, -0.32)]);
-  const bugMats = {}; for (const [name, k] of Object.entries(KINDS)) bugMats[name] = new THREE.MeshLambertMaterial({ vertexColors: true, color: k.tint });
-  const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+  // sky: large 0s and 1s drift overhead. The field repeats every 240 m, so it follows the robot for ever.
+  let seed = 20270102; const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const SKY = 240, skyBits = [];
+  for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(GEO[rand() < 0.5 ? 0 : 1], MAT.sky); const b = { m, x: rand() * SKY, z: rand() * SKY, y: 7 + rand() * 30, s: 3 + rand() * 7, spin: (rand() - 0.5) * 0.5, a: rand() * 6.28 }; m.frustumCulled = false; scene.add(m); skyBits.push(b); }
+
+  // bits that fly out of a converted invader and sink into the ground
+  const BITS = 320, bitMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(UNIT * 0.8, UNIT * 0.8, UNIT * 0.8), MAT.bit, BITS), bits = [];
+  bitMesh.frustumCulled = false; bitMesh.count = 0; scene.add(bitMesh);
+  const reticle = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff3038, transparent: true, opacity: 0.95, depthWrite: false, fog: false })); reticle.visible = false; scene.add(reticle);
+  const botShadow = new THREE.Mesh(blobGeo, MAT.shadow); botShadow.scale.set(1.25, 1, 0.8); botShadow.position.y = 0.012; scene.add(botShadow);
 
   // ---- state ----
-  const game = { state: 'loading', wave: 0, kills: 0, health: 3, invuln: 0, time: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.45, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0 };
-  const enemies = [], puffs = [], keys = new Set();
-  const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster(), planetSphere = new THREE.Sphere(new THREE.Vector3(0, -R, 0), R), aimPoint = new THREE.Vector3();
-  let bot = null, botLod = -1, hasMouse = false, nextId = 1, faceTimer = 0, fireId = null;
+  const game = { state: 'loading', wave: 0, kills: 0, score: 0, best: 0, health: 3, invuln: 0, time: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], swarms: [0], spawnEvery: 0.5, spawnTimer: 0, between: 0, overTimer: 0, bannerTimer: 0, ripple: 0 };
+  try { game.best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage: the best score lasts for this visit only */ }
+  const enemies = [], keys = new Set();
+  const pointer = new THREE.Vector2(), raycaster = new THREE.Raycaster(), aimPoint = new THREE.Vector3();
+  let bot = null, botLod = -1, hasMouse = false, faceTimer = 0, fireId = null, hurtTimer = 0, shownScore = -1;
   const stick = { id: null, x: 0, y: 0, f: 0, turn: 0 }, coarse = matchMedia('(pointer: coarse)').matches; // touch drag pad
-  const pole = new THREE.Vector3(), qInv = new THREE.Quaternion(), a1 = new THREE.Vector3(), a2 = new THREE.Vector3(), a3 = new THREE.Vector3(), basis = new THREE.Matrix4();
+  const a1 = new THREE.Vector3(), a2 = new THREE.Vector3(), a3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), basis = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
   const T = () => strings();
 
   function hud() {
-    el.wave.textContent = T().wave(Math.max(1, game.wave)); el.kills.textContent = T().kills(game.kills);
+    el.wave.textContent = T().wave(Math.max(1, game.wave)); if (shownScore !== game.score) { shownScore = game.score; el.score.textContent = T().score(game.score); }
     el.cells.forEach((c, i) => c.classList.toggle('on', i < game.health));
   }
   function panel() { // the one overlay: before the run, while paused and after it ends
     const s = T(), st = game.state; el.panel.hidden = st === 'playing';
     el.title.textContent = st === 'over' ? s.over : st === 'paused' ? s.paused : s.title;
-    el.text.textContent = st === 'over' ? s.result(game.wave, game.kills) : st === 'loading' ? s.loading : s.intro;
+    el.text.textContent = st === 'over' ? s.result(game.wave, game.score, game.best) : st === 'loading' ? s.loading : s.intro;
+    el.legend.hidden = st === 'over' || st === 'loading';
     el.button.textContent = st === 'over' ? s.again : st === 'paused' ? s.resume : s.start; el.button.hidden = st === 'loading';
-    el.hint.textContent = coarse ? s.hintTouch : s.hint; hud();
+    el.hint.textContent = coarse ? s.hintTouch : s.hint; shownScore = -1; hud();
   }
   function banner(text, seconds = 2) { el.banner.textContent = text; el.banner.hidden = false; game.bannerTimer = seconds; }
   function setFace(name, seconds) { if (!bot) return; bot.setFace(name); faceTimer = seconds || 0; }
@@ -94,10 +125,11 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     scene.add(bot.root); bot.setColors(settings.colors); bot.setHealth(game.health);
   }
   function reset() {
-    for (const e of enemies) world.remove(e.obj); enemies.length = 0; for (const p of puffs) scene.remove(p.m); puffs.length = 0;
-    Object.assign(game, { wave: 0, kills: 0, health: 3, invuln: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0 });
-    world.quaternion.identity(); keys.clear(); releaseStick();
-    if (bot) { bot.revive(); bot.dispose(); bot.setColors(settings.colors); bot.setHealth(3); bot.root.rotation.y = 0; bot.setDrive(0, 0); bot.cancelCharge(); bot.setFace('ANGRY'); }
+    for (const e of enemies) scene.remove(e.obj); enemies.length = 0; bits.length = 0; bitMesh.count = 0;
+    Object.assign(game, { wave: 0, kills: 0, score: 0, health: 3, invuln: 0, x: 0, z: 0, heading: 0, camHeading: 0, speed: 0, toSpawn: [], between: 1.2, overTimer: 0 });
+    for (const r of groundMat.uniforms.ripples.value) r.z = -99;
+    keys.clear(); releaseStick();
+    if (bot) { bot.revive(); bot.dispose(); bot.setColors(settings.colors); bot.setHealth(3); bot.root.position.set(0, 0, 0); bot.root.rotation.y = 0; bot.setDrive(0, 0); bot.cancelCharge(); bot.setFace('ANGRY'); }
   }
   async function start() {
     if (game.state === 'paused') { game.state = 'playing'; panel(); stage.focus({ preventScroll: true }); return; }
@@ -111,75 +143,129 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   // ---- waves ----
   function nextWave() {
     game.wave += 1; const n = game.wave, list = [];
-    for (let i = 0; i < Math.min(30, 4 + n * 2); i++) list.push('runner');
-    for (let i = 0; i < (n >= 3 ? Math.min(6, Math.floor((n - 1) / 2)) : 0); i++) list.push('brute');
-    game.toSpawn = list.sort(() => Math.random() - 0.5); game.spawnTimer = 0; banner(T().wave(n)); hud();
-    // a wave rushes in from one side (the first two from straight ahead); from wave 4 from two sides and from wave 8 from three, and it arrives faster each time
+    // digits are bought from a budget that grows each wave; bigger digits join as the waves go on, then the symbols
+    let budget = 9 + n * 7; const top = Math.min(9, 2 + n);
+    while (budget > 0) { const v = 2 + Math.floor(Math.random() * (top - 1)); list.push(String(v)); budget -= v; }
+    for (let i = 0; i < (n >= 2 ? Math.min(6, Math.floor(n / 2)) : 0); i++) list.push('!');
+    for (let i = 0; i < (n >= 4 ? Math.min(5, Math.floor((n - 2) / 2)) : 0); i++) list.push('?');
+    for (let i = 0; i < (n >= 5 ? Math.min(4, Math.floor((n - 3) / 2)) : 0); i++) list.push('#');
+    game.toSpawn = list.sort(() => Math.random() - 0.5); game.spawnTimer = 0; banner(T().banner(n)); hud();
+    // a wave comes from one side (the first two from straight ahead); from wave 4 from two sides and from wave 8 from three, and it arrives faster each time
     const sides = n >= 8 ? 3 : n >= 4 ? 2 : 1, first = game.heading + (Math.random() - 0.5) * (n <= 2 ? 0.6 : 6.28);
     game.swarms = Array.from({ length: sides }, (_, i) => first + i * 6.283 / sides + (Math.random() - 0.5) * 0.8);
-    game.spawnEvery = Math.max(0.16, 0.48 - n * 0.035);
+    game.spawnEvery = Math.max(0.2, 0.55 - n * 0.035);
   }
-  function spawn(kindName) {
-    const k = KINDS[kindName], obj = new THREE.Group(), mat = bugMats[kindName];
-    const body = new THREE.Mesh(bugBody, mat), la = new THREE.Mesh(legsA, mat), lb = new THREE.Mesh(legsB, mat); for (const m of [body, la, lb]) m.castShadow = true;
-    obj.add(body, la, lb); obj.scale.setScalar(k.scale); world.add(obj);
-    // just over the horizon, somewhere in this wave's swarm direction
-    const az = game.swarms[Math.floor(Math.random() * game.swarms.length)] + (Math.random() - 0.5) * (game.wave <= 2 ? 0.5 : 0.9), phi = (30 + Math.random() * 10) / R;
-    const e = new THREE.Vector3(Math.sin(az) * Math.sin(phi), Math.cos(phi), Math.cos(az) * Math.sin(phi)).applyQuaternion(qInv);
-    enemies.push({ id: nextId++, kind: kindName, e, hp: k.hp, speed: k.speed + Math.min(2.6, game.wave * 0.17) * (kindName === 'runner' ? 1 : 0.45), scale: k.scale, radius: k.radius, stun: 0, phase: Math.random() * 6.28, obj, body, la, lb, pop: 0, dying: 0 });
+  function setGlyph(en, ch) { en.ch = ch; en.glyph.geometry = GEO[ch]; }
+  function spawn(ch) {
+    const sym = SYMBOLS[ch], value = sym ? 0 : +ch, obj = new THREE.Group(), tilt = new THREE.Group(), glyph = new THREE.Mesh(GEO[ch], sym ? MAT.symbol : MAT.digit), shadow = new THREE.Mesh(blobGeo, MAT.shadow);
+    const scale = sym ? sym.scale : 0.92 + value * 0.035, radius = sym ? sym.radius : 0.5 + value * 0.012;
+    tilt.add(glyph); tilt.scale.setScalar(scale); shadow.scale.set(0.62 * scale, 1, 0.3 * scale); shadow.position.y = 0.012; obj.add(tilt, shadow); scene.add(obj);
+    const az = game.swarms[Math.floor(Math.random() * game.swarms.length)] + (Math.random() - 0.5) * (game.wave <= 2 ? 0.5 : 0.9), d = SPAWN[0] + Math.random() * (SPAWN[1] - SPAWN[0]);
+    const en = { kind: sym ? 'symbol' : 'digit', ch, value, hp: sym ? sym.hp : value - 1, maxHp: sym ? sym.hp : value - 1, score: sym ? sym.score : 0, x: game.x + Math.sin(az) * d, z: game.z + Math.cos(az) * d,
+      speed: (sym ? sym.speed : digitSpeed(value)), boost: Math.min(1.6, game.wave * 0.1), scale, radius, stun: 0, phase: Math.random() * 6.28, obj, tilt, glyph, shadow, pop: 0, flash: 0, dying: 0, mode: 'walk', timer: 1 + Math.random(), blink: 0, jumped: false, dirX: 0, dirZ: 1 };
+    enemies.push(en); return en;
   }
-  function kill(en) { en.dying = 0.16; game.kills += 1; puff(center(en, a3), 0x9bd13b, 0.5 * en.scale); hud(); }
-  function puff(at, color, size) { const m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false })); m.position.copy(at); scene.add(m); puffs.push({ m, age: 0, size }); }
-  const center = (en, out) => { out.copy(en.e).multiplyScalar(R + 0.32 * en.scale).applyQuaternion(world.quaternion); out.y -= R; return out; }; // world position of a bug's middle
+  function ripple(x, z, strength) { const r = groundMat.uniforms.ripples.value[game.ripple++ % 6]; r.set(x, z, game.time, strength); }
+  function burst(en) { // every lit pixel of the glyph becomes a loose bit
+    const rows = FONT[en.ch], sin = Math.sin(en.obj.rotation.y), cos = Math.cos(en.obj.rotation.y);
+    rows.forEach((row, r) => [...row].forEach((v, c) => {
+      if (v !== '1' || bits.length >= BITS) return;
+      const lx = (c - 2) * UNIT * en.scale, y = (6.5 - r) * UNIT * en.scale, push = 1.5 + Math.random() * 2.5, ang = Math.random() * 6.28;
+      bits.push({ x: en.x + cos * lx, y, z: en.z - sin * lx, vx: Math.cos(ang) * push + cos * lx * 2, vy: 2 + Math.random() * 3.5, vz: Math.sin(ang) * push - sin * lx * 2, age: 0, life: 0.7 + Math.random() * 0.5, spin: Math.random() * 6.28 });
+    }));
+  }
+  function convert(en) { // the invader is a bit now: it turns green, sinks into the ground and sends a ripple through it
+    game.kills += 1; game.score += en.kind === 'digit' ? 20 : en.score; burst(en); ripple(en.x, en.z, 0.9);
+    setGlyph(en, Math.random() < 0.5 ? '0' : '1'); en.glyph.material = MAT.bit; en.shadow.visible = false; en.dying = 0.45; hud();
+  }
+  function hurt(en, bolt) {
+    const dmg = Math.min(bolt.power, en.hp); en.hp -= dmg; bolt.power -= dmg; en.pop = 1; en.flash = 0.09;
+    if (en.ch === '#') bolt.power = 0; // a hash is a wall: the bolt ends there
+    if (en.kind === 'digit') { game.score += dmg * 10; if (en.hp > 0) { en.value = en.hp + 1; setGlyph(en, String(en.value)); en.speed = digitSpeed(en.value); } }
+    if (en.hp <= 0) convert(en); else hud();
+  }
   function damagePlayer() {
     if (game.invuln > 0 || game.state !== 'playing') return;
-    game.health -= 1; game.invuln = 1.2; bot.hit(1); bot.setHealth(game.health); hud();
-    if (game.health <= 0) { bot.cancelCharge(); bot.setDrive(0, 0); bot.die(); game.overTimer = 1.7; } else setFace('SURPRISED', 0.45);
+    game.health -= 1; game.invuln = 1.2; bot.hit(1); bot.setHealth(game.health); hud(); ripple(game.x, game.z, 0.6);
+    stage.classList.add('hurt'); hurtTimer = 0.12;
+    if (game.health <= 0) {
+      bot.cancelCharge(); bot.setDrive(0, 0); bot.die(); game.overTimer = 1.7;
+      if (game.score > game.best) { game.best = game.score; try { localStorage.setItem(BEST_KEY, String(game.best)); } catch (e) { /* not kept this time */ } }
+    } else setFace('SURPRISED', 0.45);
   }
-  function segmentDistanceSq(p0, p1, c) { a1.subVectors(p1, p0); const len = a1.lengthSq(), t = len > 1e-9 ? Math.max(0, Math.min(1, a2.subVectors(c, p0).dot(a1) / len)) : 0; return a2.copy(p0).addScaledVector(a1, t).distanceToSquared(c); }
+  function segmentDistanceSq(ax, az, bx, bz, cx, cz) { const dx = bx - ax, dz = bz - az, len = dx * dx + dz * dz, t = len > 1e-9 ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / len)) : 0; const ex = ax + dx * t - cx, ez = az + dz * t - cz; return ex * ex + ez * ez; }
 
-  function updateEnemies(dt) {
+  function updateEnemies(dt, alive) {
     for (let i = enemies.length - 1; i >= 0; i--) {
       const en = enemies[i];
-      if (en.dying > 0) { en.dying -= dt; en.obj.scale.setScalar(en.scale * Math.max(0.01, en.dying / 0.16)); if (en.dying <= 0) { world.remove(en.obj); enemies.splice(i, 1); } continue; }
-      const cos = Math.max(-1, Math.min(1, en.e.dot(pole))), angle = Math.acos(cos), dist = angle * R, reach = 0.75 + en.radius;
-      if (en.stun > 0) en.stun -= dt;
-      else if (dist > reach && bot && !bot.state.dead) {
-        a1.crossVectors(en.e, pole); if (a1.lengthSq() > 1e-10) en.e.applyAxisAngle(a1.normalize(), Math.min(en.speed * dt, dist - reach) / R); // run along the great circle to the player
-        if (dist > 3) en.e.applyAxisAngle(pole, Math.sin(game.time * 1.3 + en.phase) * 0.9 * dt / (R * Math.max(0.05, Math.sin(angle)))); // weave a little
-        en.e.normalize();
-      } else if (dist <= reach + 0.05 && bot && !bot.state.dead) { // bite, then bounce back
-        damagePlayer(); a1.crossVectors(en.e, pole); if (a1.lengthSq() > 1e-10) en.e.applyAxisAngle(a1.normalize(), -3 / R).normalize(); en.stun = 1;
+      if (en.dying > 0) { // sinking into the ground as a bit
+        en.dying -= dt; const k = Math.max(0, en.dying / 0.45); en.tilt.position.y = -(1 - k) * 1.5 * en.scale; en.tilt.rotation.z = 0;
+        if (en.dying <= 0) { scene.remove(en.obj); enemies.splice(i, 1); } continue;
       }
-      // stand on the surface, facing the player
-      a2.copy(pole).addScaledVector(en.e, -en.e.dot(pole)); if (a2.lengthSq() < 1e-10) a2.set(1, 0, 0); a2.normalize(); a3.crossVectors(en.e, a2);
-      en.obj.position.copy(en.e).multiplyScalar(R); en.obj.quaternion.setFromRotationMatrix(basis.makeBasis(a3, en.e, a2));
-      const step = game.time * en.speed * 4.2 + en.phase, moving = en.stun <= 0 ? 1 : 0.2;
-      en.la.position.set(0, Math.max(0, Math.sin(step)) * 0.08 * moving, Math.cos(step) * 0.05 * moving); en.lb.position.set(0, Math.max(0, -Math.sin(step)) * 0.08 * moving, -Math.cos(step) * 0.05 * moving);
-      en.body.position.y = Math.sin(step * 2) * 0.02; en.pop = Math.max(0, en.pop - dt * 6); en.obj.scale.setScalar(en.scale * (1 + 0.25 * en.pop));
+      let dx = game.x - en.x, dz = game.z - en.z, dist = Math.hypot(dx, dz) || 1e-6; const ux = dx / dist, uz = dz / dist, reach = 0.8 + en.radius, pace = en.speed + en.boost * (en.kind === 'digit' ? 1 : 0.5);
+      const walk = amount => { const d = Math.max(0, Math.min(amount, dist - reach)); en.x += ux * d; en.z += uz * d; };
+      let moving = 1; en.flash = Math.max(0, en.flash - dt); en.pop = Math.max(0, en.pop - dt * 6); en.timer -= dt;
+      if (en.stun > 0) { en.stun -= dt; moving = 0.2; }
+      else if (!alive) moving = 0.2;
+      else if (en.ch === '!') {
+        if (en.mode === 'walk') { walk(pace * dt); if (dist < 12 && en.timer <= 0) { en.mode = 'aim'; en.timer = 0.6; } }
+        else if (en.mode === 'aim') { moving = 0; en.dirX = ux; en.dirZ = uz; if (en.timer <= 0) { en.mode = 'dash'; en.timer = 0.7; } } // the flashing tells you it is about to go
+        else { en.x += en.dirX * 14 * dt; en.z += en.dirZ * 14 * dt; moving = 2; if (en.timer <= 0) { en.mode = 'walk'; en.timer = 1.1; } }
+      } else if (en.ch === '?') {
+        if (en.blink > 0) {
+          en.blink -= dt; moving = 0;
+          if (en.blink <= 0.16 && !en.jumped) { // reappear on another bearing, a little closer
+            const bearing = Math.atan2(-dx, -dz) + (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.7), d = Math.max(4, dist - 1 - Math.random() * 2.5);
+            en.x = game.x + Math.sin(bearing) * d; en.z = game.z + Math.cos(bearing) * d; en.jumped = true;
+          }
+        } else { walk(pace * dt); if (en.timer <= 0 && dist > 6.5) { en.blink = 0.32; en.jumped = false; en.timer = 1.4 + Math.random() * 1.1; } }
+      } else { walk(pace * dt); if (dist > 3) { const sway = Math.sin(game.time * 1.3 + en.phase) * 0.9 * dt; en.x += -uz * sway; en.z += ux * sway; } } // digits weave a little
+      dx = game.x - en.x; dz = game.z - en.z; dist = Math.hypot(dx, dz) || 1e-6;
+      if (alive && en.stun <= 0 && en.blink <= 0 && dist <= reach + 0.05) { // touch: the robot loses a cell and the invader is thrown back
+        damagePlayer(); en.x -= dx / dist * 3; en.z -= dz / dist * 3; en.stun = 1; if (en.ch === '!') { en.mode = 'walk'; en.timer = 1.4; }
+      }
+      // pose: face the robot, hop along
+      en.obj.position.set(en.x, 0, en.z); en.obj.rotation.y = Math.atan2(dx, dz);
+      const step = game.time * (4 + pace * 1.6) + en.phase, hop = Math.abs(Math.sin(step)) * 0.22 * Math.min(1, moving);
+      const squash = en.blink > 0 ? Math.max(0.04, Math.abs(en.blink - 0.16) / 0.16) : 1, grow = en.scale * (1 + 0.22 * en.pop) * (en.ch === '#' ? 0.82 + 0.18 * en.hp / en.maxHp : 1);
+      en.tilt.position.y = hop; en.tilt.rotation.z = Math.sin(step) * 0.09 * Math.min(1, moving) + (en.mode === 'aim' ? Math.sin(game.time * 60) * 0.06 : 0);
+      en.tilt.scale.set(grow * squash, grow, grow); en.shadow.visible = settings.shadows; en.shadow.scale.set(0.62 * en.scale * (1 - hop), 1, 0.3 * en.scale * (1 - hop));
+      const warn = en.mode === 'aim' && Math.sin(game.time * 40) > 0;
+      en.glyph.material = en.flash > 0 || warn ? MAT.flash : en.kind === 'digit' ? MAT.digit : MAT.symbol;
+    }
+    for (let i = 0; i < enemies.length; i++) { // keep glyphs from standing inside each other
+      const a = enemies[i]; if (a.dying > 0 || a.mode === 'dash') continue;
+      for (let j = i + 1; j < enemies.length; j++) {
+        const b = enemies[j]; if (b.dying > 0 || b.mode === 'dash') continue;
+        const dx = b.x - a.x, dz = b.z - a.z, min = (a.radius + b.radius) * 0.95, dsq = dx * dx + dz * dz; if (dsq >= min * min || dsq < 1e-8) continue;
+        const d = Math.sqrt(dsq), push = (min - d) / 2 / d; a.x -= dx * push; a.z -= dz * push; b.x += dx * push; b.z += dz * push;
+      }
     }
   }
   function updateBolts() {
     for (const b of bot.bolts) {
       if (!b.alive) continue;
-      // the planet is small, so a straight shot would fly off into space (or into the ground) before it reaches what the camera sees:
-      // bolts bend with the surface instead and keep their compass heading
-      a1.subVectors(b.position, planetSphere.center); const height = a1.length() - R; a1.divideScalar(height + R);
-      a2.copy(b.direction).addScaledVector(a1, -b.direction.dot(a1));
-      if (a2.lengthSq() > 1e-6) {
-        b.direction.copy(a2.normalize()).addScaledVector(a1, Math.max(-0.3, Math.min(0.3, (BOLT_HEIGHT - height) * 0.3))).normalize();
-        a2.crossVectors(a1, b.direction).normalize(); b.object.quaternion.setFromRotationMatrix(basis.makeBasis(a2, a3.crossVectors(b.direction, a2), b.direction));
-      }
-      if (height < -0.05) { b.hit(); continue; } // went into the ground
+      if (!b.armed) { b.armed = true; b.power = DAMAGE[b.level]; }
+      // bolts skim the ground at one height, so aiming is a matter of direction only
+      b.direction.y = Math.max(-0.35, Math.min(0.35, (BOLT_HEIGHT - b.position.y) * 0.6)); b.direction.normalize();
+      a1.crossVectors(UP, b.direction).normalize(); b.object.quaternion.setFromRotationMatrix(basis.makeBasis(a1, a2.crossVectors(b.direction, a1), b.direction));
       for (const en of enemies) {
-        if (en.dying > 0 || (b.struck && b.struck.has(en.id))) continue;
+        if (en.dying > 0 || en.blink > 0 || (b.struck && b.struck.has(en))) continue;
         const r = en.radius + BOLT_RADIUS[b.level];
-        if (segmentDistanceSq(b.previous, b.position, center(en, a3)) > r * r) continue;
-        const dmg = Math.min(b.power, en.hp); en.hp -= dmg; b.power -= dmg; (b.struck || (b.struck = new Set())).add(en.id); en.pop = 1;
-        if (en.hp <= 0) kill(en);
-        if (b.power <= 0) { b.hit(a3.clone()); break; } // a strong bolt keeps going until its power is spent
+        if (segmentDistanceSq(b.previous.x, b.previous.z, b.position.x, b.position.z, en.x, en.z) > r * r) continue;
+        (b.struck || (b.struck = new Set())).add(en); hurt(en, b);
+        if (b.power <= 0) { b.hit(a3.set(en.x, b.position.y, en.z)); break; }
       }
     }
+  }
+  function updateBits(dt) {
+    let n = 0;
+    for (let i = bits.length - 1; i >= 0; i--) {
+      const p = bits[i]; p.age += dt; if (p.age >= p.life) { bits.splice(i, 1); continue; }
+      if (p.y > 0.08) { p.vy -= 14 * dt; p.x += p.vx * dt; p.y = Math.max(0.08, p.y + p.vy * dt); p.z += p.vz * dt; p.spin += dt * 9; }
+      const s = Math.min(1, (p.life - p.age) / 0.3); m4.compose(a1.set(p.x, p.y, p.z), q.setFromAxisAngle(UP, p.spin), a2.setScalar(s)); bitMesh.setMatrixAt(n++, m4);
+    }
+    bitMesh.count = n; bitMesh.instanceMatrix.needsUpdate = true;
   }
 
   // ---- input ----
@@ -217,51 +303,60 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   // ---- frame ----
   function update(dt) {
     if (!bot) return;
-    sun.castShadow = settings.shadows;
     if (game.bannerTimer > 0 && (game.bannerTimer -= dt) <= 0) el.banner.hidden = true;
+    if (hurtTimer > 0 && (hurtTimer -= dt) <= 0) stage.classList.remove('hurt');
     if (faceTimer > 0 && (faceTimer -= dt) <= 0 && !bot.state.dead) bot.setFace('ANGRY');
     const playing = game.state === 'playing';
+    if (game.state !== 'paused') game.time += dt;
     if (playing) {
-      game.time += dt; game.invuln = Math.max(0, game.invuln - dt);
+      game.invuln = Math.max(0, game.invuln - dt);
       const alive = !bot.state.dead, clamp1 = x => Math.max(-1, Math.min(1, x));
       const f = alive ? clamp1((keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick.f) : 0, turn = alive ? clamp1((keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0) + stick.turn) : 0;
       if (alive) bot.setDrive(f, turn * (f ? 0.45 : 1)); // the legs show the same differential drive the body follows
       game.speed += (f * (f > 0 ? MOVE.forward : MOVE.back) - game.speed) * Math.min(1, dt * 9);
-      game.heading += turn * MOVE.turn * dt; bot.root.rotation.y = game.heading;
-      // walking turns the planet under the robot
-      const d = game.speed * dt; if (d) world.quaternion.premultiply(q.setFromAxisAngle(a1.set(-Math.cos(game.heading), 0, Math.sin(game.heading)), d / R)).normalize();
-      pole.set(0, 1, 0).applyQuaternion(qInv.copy(world.quaternion).invert());
-      // waves
+      game.heading += turn * MOVE.turn * dt;
+      game.x += Math.sin(game.heading) * game.speed * dt; game.z += Math.cos(game.heading) * game.speed * dt;
+      bot.root.position.set(game.x, 0, game.z); bot.root.rotation.y = game.heading;
       if (alive) {
         if (game.toSpawn.length) { if ((game.spawnTimer -= dt) <= 0) { spawn(game.toSpawn.pop()); game.spawnTimer = game.spawnEvery; } }
-        else if (!enemies.length) { if (game.between <= 0) { game.between = 2.4; if (game.wave > 0 && game.health < 3) { game.health += 1; bot.setHealth(game.health); banner(T().clear, 2); } } if ((game.between -= dt) <= 0) nextWave(); }
+        else if (!enemies.length) { if (game.between <= 0) { game.between = 2.4; if (game.wave > 0 && game.health < 3) { game.health += 1; bot.setHealth(game.health); banner(T().clear, 2); hud(); } } if ((game.between -= dt) <= 0) nextWave(); }
       }
-      updateEnemies(dt);
-      // aim: the mouse points at the ground; without a mouse the nearest bug in front is picked
+      updateEnemies(dt, alive);
+      // aim: the mouse points at the ground and a glyph near the cursor pulls the aim onto itself; without a mouse the nearest glyph in front is picked
       if (alive) {
         let aimed = false;
         if (hasMouse) {
-          raycaster.setFromCamera(pointer, camera); aimed = !!raycaster.ray.intersectSphere(planetSphere, aimPoint);
-          if (aimed) aimPoint.addScaledVector(a1.subVectors(aimPoint, planetSphere.center).normalize(), 0.34); else { raycaster.ray.at(45, aimPoint); aimed = true; }
-          let snap = 1.7 * 1.7, hit = null; for (const en of enemies) { if (en.dying > 0) continue; const dsq = center(en, a3).distanceToSquared(aimPoint); if (dsq < snap) { snap = dsq; hit = en; } } // a bug close to the cursor pulls the aim onto itself
-          if (hit) center(hit, aimPoint);
+          raycaster.setFromCamera(pointer, camera); const o = raycaster.ray.origin, d = raycaster.ray.direction; aimed = true;
+          if (d.y < -0.03) aimPoint.copy(o).addScaledVector(d, (BOLT_HEIGHT - o.y) / d.y); else aimPoint.set(o.x + d.x * 60, BOLT_HEIGHT, o.z + d.z * 60);
+          const far = Math.hypot(aimPoint.x - game.x, aimPoint.z - game.z); if (far > 44) { aimPoint.x = game.x + (aimPoint.x - game.x) * 44 / far; aimPoint.z = game.z + (aimPoint.z - game.z) * 44 / far; }
+          let snap = 1.8 * 1.8, hit = null; for (const en of enemies) { if (en.dying > 0) continue; const dsq = (en.x - aimPoint.x) ** 2 + (en.z - aimPoint.z) ** 2; if (dsq < snap) { snap = dsq; hit = en; } }
+          if (hit) aimPoint.set(hit.x, BOLT_HEIGHT, hit.z);
+        } else {
+          let best = 24 * 24; for (const en of enemies) { if (en.dying > 0 || en.blink > 0) continue; const ex = en.x - game.x, ez = en.z - game.z, dsq = ex * ex + ez * ez, ang = Math.atan2(ex, ez) - game.heading; if (dsq < best && Math.cos(ang) > 0.76) { best = dsq; aimPoint.set(en.x, BOLT_HEIGHT, en.z); aimed = true; } }
         }
-        else { let best = 24 * 24; for (const en of enemies) { if (en.dying > 0) continue; center(en, a3); const dsq = a3.lengthSq(), ang = Math.atan2(a3.x, a3.z) - game.heading; if (dsq < best && Math.cos(ang) > 0.76) { best = dsq; aimPoint.copy(a3); aimed = true; } } }
-        if (aimed) bot.aimAt(aimPoint); else bot.aim(0, -0.04);
-        reticle.visible = aimed && hasMouse; if (reticle.visible) { a1.subVectors(aimPoint, planetSphere.center).normalize(); reticle.position.copy(aimPoint).addScaledVector(a1, -0.3); reticle.quaternion.setFromUnitVectors(Z, a1); reticle.material.color.set(bot.state.aimInCone ? 0xff3038 : 0x8a8ea8); }
+        if (aimed) bot.aimAt(aimPoint); else bot.aim(0, 0);
+        reticle.visible = aimed && hasMouse; if (reticle.visible) { reticle.position.set(aimPoint.x, 0.03, aimPoint.z); reticle.material.color.set(bot.state.aimInCone ? 0xff3038 : 0x4f7a4a); }
       } else reticle.visible = false;
     }
     bot.update(game.state === 'paused' ? 0 : dt);
     if (playing) {
       updateBolts();
       if (game.overTimer > 0 && (game.overTimer -= dt) <= 0) { game.state = 'over'; reticle.visible = false; panel(); }
+      if (shownScore !== game.score) hud();
     }
-    for (let i = puffs.length - 1; i >= 0; i--) { const p = puffs[i]; p.age += dt; const k = p.age / 0.22; p.m.scale.setScalar(p.size * (0.4 + 1.6 * k)); p.m.material.opacity = Math.max(0, 0.85 * (1 - k)); if (k >= 1) { scene.remove(p.m); p.m.material.dispose(); puffs.splice(i, 1); } }
+    if (game.state !== 'paused') updateBits(dt);
     el.charge.style.width = (bot.state.trigger ? Math.min(100, bot.state.hold / 3 * 100) : 0) + '%';
+    // the world follows the robot: the ground plane, its shadow and the repeating sky
+    groundMat.uniforms.time.value = game.time; groundMat.uniforms.player.value.set(game.x, game.z); ground.position.set(Math.round(game.x), 0, Math.round(game.z));
+    botShadow.visible = settings.shadows; botShadow.position.set(game.x, 0.012, game.z); botShadow.rotation.y = game.heading;
+    for (const b of skyBits) {
+      const x = game.x + ((b.x - game.x) % SKY + SKY * 1.5) % SKY - SKY / 2, z = game.z + ((b.z - game.z) % SKY + SKY * 1.5) % SKY - SKY / 2, edge = Math.max(Math.abs(x - game.x), Math.abs(z - game.z));
+      b.m.position.set(x, b.y + Math.sin(game.time * 0.3 + b.a) * 0.8, z); b.m.rotation.y = b.a + game.time * b.spin; b.m.scale.setScalar(b.s * Math.min(1, (SKY / 2 - edge) / 20)); // shrinks away where the field wraps
+    }
     // third-person camera: behind and above, looking over the robot at the ground ahead
     let dh = game.heading - game.camHeading; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); game.camHeading += dh * Math.min(1, dt * 6 || 1);
     const sx = Math.sin(game.camHeading), cz = Math.cos(game.camHeading);
-    camera.position.set(-sx * 6, 4.2, -cz * 6); camera.lookAt(sx * 2, 0.3, cz * 2);
+    camera.position.set(game.x - sx * 5.6, 3.3, game.z - cz * 5.6); camera.lookAt(game.x + sx * 6, 0.9, game.z + cz * 6);
   }
   function resize(w, h) { camera.aspect = w / h; camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
 

@@ -2,8 +2,9 @@
 // STR holds the strings that scripts build at run time, in both languages.
 
 export const EN = {
-  back: '← Menu', loading: 'Loading the model…', tagline: 'A micro:bit cam-walker in a third-person shooter',
-  m_single: 'Hold a small planet against the swarm', m_sim: 'Drive one Bitrun yourself', m_set: 'Language and display',
+  back: '← Menu', loading: 'Loading the model…', tagline: 'A micro:bit walker guarding the world of 0 and 1',
+  m_single: 'Hold the bit world against numbers and symbols', m_sim: 'Drive one Bitrun yourself', m_set: 'Language and display', m_foot: '↑ ↓ select · ENTER run',
+  lg_digit: 'Drops by 1 with each hit; at 1 it turns back into a bit', lg_bang: 'Stops, then charges straight at you', lg_what: 'Vanishes and comes back somewhere else', lg_hash: 'Slow, but it blocks your bolts',
   sim_lede: 'Drive one Bitrun here. The view loads the delivered files (GLB and runtime module) as they are.',
   tb_format: 'Format', tb_size: 'Real size', tb_scale: 'Game scale', tb_axes: 'Forward / left',
   keys: 'Drag to orbit · wheel to zoom · W A S D to drive · Space for laser (hold to charge)',
@@ -54,8 +55,9 @@ export const EN = {
   k5: '<b>The centre of mass is an estimate.</b> Part weights were guessed, giving 7.3 mm above and 3.2 mm ahead of the shaft. When the left and right cams are out of phase, body pitch is the mean of both sides.',
   ft_files: 'Files', ft_check: 'checked in Three.js 0.170.0 · glTF validator: 0 errors, 0 warnings',
   o_lang: 'LANGUAGE', o_quality: 'GRAPHICS QUALITY', q_high: 'High', q_mid: 'Medium', q_low: 'Low', o_quality_h: 'The number is the triangle count of one robot. Fewer runs lighter.',
-  o_ink: 'INK OUTLINE', o_shadow: 'SHADOWS', on: 'On', off: 'Off', o_keys: 'CONTROLS',
-  k_move_k: 'W A S D · arrow keys', k_move: 'Forward, back, turn left and right', k_fire: 'Laser (or click in Single). Hold 2 s for medium; hold past 3 s and release for strong', k_drag_k: 'Mouse', k_drag: 'Single: aim. Simulation: drag to orbit', k_wheel_k: 'Wheel', k_wheel: 'Zoom',
+  o_pixel: 'PIXEL SCREEN', o_pixel_h: 'Draws the 3D view at low resolution with few colours, like a pixel game.', o_ink: 'OUTLINE', o_shadow: 'SHADOWS',
+  o_crt: 'CRT EFFECT', o_crt_h: 'Scanlines and screen flicker. They stay off while your device asks for reduced motion, whatever is set here.', on: 'On', off: 'Off', o_keys: 'CONTROLS',
+  k_move_k: 'W A S D · arrow keys', k_move: 'Forward, back, turn left and right. On the menu ↑ ↓ choose and Enter runs', k_fire: 'Laser (or click in Single). Hold 2 s for medium; hold past 3 s and release for strong', k_drag_k: 'Mouse', k_drag: 'Single: aim. Simulation: drag to orbit', k_wheel_k: 'Wheel', k_wheel: 'Zoom in Simulation', k_esc: 'Pause in Single. In Setting, Esc goes back to the menu', k_touch_k: 'Touch', k_touch: 'In Single, drag on the left half to move and press the right half for laser',
   o_keys_h: 'Keyboard control works after you click the 3D view once.', o_reset: 'Reset settings', o_saved: 'Settings are saved in this browser only.'
 };
 
@@ -63,20 +65,20 @@ export const STR = {
   ko: { stop: '정지', turn: '제자리 선회', speed: (r, g) => `실물 ${r} mm/s · 게임 ${g} m/s`, ready: '대기', charging: s => `모으는 중 ${s} s`, medium: s => `중간 ${s} s`, strong: '강한 레이저 준비', straight: '정면', L: '좌', R: '우', U: '위', D: '아래',
     custom: '직접 그림', runtime: '런타임 구동 중', playing: n => n + ' 재생', looping: n => n + ' 반복 재생', down: '쓰러짐', up: '일으키기', loadingLod: i => `LOD${i} 불러오는 중…`, tris: '삼각형', calls: '드로콜',
     loadFail: m => `모델을 불러오지 못했습니다 (${m}). 페이지를 새로 고쳐 보세요.`, noWebgl: '이 브라우저에서는 WebGL을 쓸 수 없어 3D 화면을 열지 못했습니다.',
-    game: { wave: n => `WAVE ${n}`, kills: n => `처치 ${n}`, title: 'Single', start: '시작', again: '다시 하기', resume: '계속하기', over: '게임 오버', paused: '일시정지',
-      intro: '작은 행성으로 몰려오는 외계 벌레를 LED 레이저로 막으세요. 등 뒤 배터리 세 칸이 모두 꺼지면 끝납니다.',
-      hint: 'W S 전진·후진 · A D 방향 전환 · 마우스로 조준 · 클릭이나 Space로 레이저 (2초 중간, 3초 넘게 누르고 떼면 강함) · Esc 일시정지',
-      hintTouch: '화면 왼쪽을 끌어 이동과 방향 전환 · 오른쪽을 눌러 레이저 (앞쪽의 가까운 적을 자동 조준 · 2초 중간, 3초 넘게 누르고 떼면 강함)',
-      result: (w, k) => `WAVE ${w}까지 · ${k}마리 처치`, clear: '웨이브 정리 · 배터리 한 칸 충전', loading: '모델을 불러오는 중입니다…' },
+    game: { wave: n => String(n).padStart(2, '0'), score: n => String(n).padStart(6, '0'), banner: n => `WAVE ${String(n).padStart(2, '0')}`, title: 'Single', start: '시작', again: '다시 하기', resume: '계속하기', over: '게임 오버', paused: '일시정지',
+      intro: '비트런이 비트 세계에 들어왔습니다. 0과 1뿐인 이 세계로 다른 숫자와 기호가 쳐들어옵니다. LED 레이저로 맞혀 0과 1로 되돌리세요.',
+      hint: 'W S 전진·후진 · A D 방향 전환 · 마우스로 조준 · 클릭이나 Space로 레이저 (2초 모으면 세기 4, 3초 넘게 모으고 떼면 세기 12) · Esc 일시정지',
+      hintTouch: '화면 왼쪽을 끌어 이동과 방향 전환 · 오른쪽을 눌러 레이저 (앞쪽의 가까운 적을 자동 조준 · 2초 모으면 세기 4, 3초 넘게 모으고 떼면 세기 12)',
+      result: (w, sc, best) => `WAVE ${w} · 점수 ${sc} · 최고 ${best}`, clear: '웨이브 정리 · 배터리 한 칸 충전', loading: '모델을 불러오는 중입니다…' },
     parts: { all: '전체', body: '몸체', leg_L_0: '왼다리 안', leg_L_1: '왼다리 밖', leg_R_0: '오른다리 안', leg_R_1: '오른다리 밖' }, presets: {}, titles: { single: 'Single', simulation: 'Simulation', options: 'Setting' } },
   en: { stop: 'Stopped', turn: 'Turning on the spot', speed: (r, g) => `real ${r} mm/s · game ${g} m/s`, ready: 'Ready', charging: s => `Charging ${s} s`, medium: s => `Medium ${s} s`, strong: 'Strong shot ready', straight: 'Straight', L: 'L', R: 'R', U: 'Up', D: 'Down',
     custom: 'Custom', runtime: 'Runtime driving', playing: n => n + ' playing', looping: n => n + ' looping', down: 'Knock down', up: 'Stand up', loadingLod: i => `Loading LOD${i}…`, tris: 'triangles', calls: 'draw calls',
     loadFail: m => `The model could not be loaded (${m}). Try reloading the page.`, noWebgl: 'This browser cannot use WebGL, so the 3D view could not open.',
-    game: { wave: n => `WAVE ${n}`, kills: n => `Kills ${n}`, title: 'Single', start: 'Start', again: 'Play again', resume: 'Resume', over: 'Game over', paused: 'Paused',
-      intro: 'Alien bugs swarm over a small planet. Hold them off with the LED laser. The run ends when all three battery cells on your back go dark.',
-      hint: 'W S forward and back · A D turn · aim with the mouse · click or Space for laser (2 s medium; hold past 3 s and release for strong) · Esc to pause',
-      hintTouch: 'Drag on the left half to move and turn · press the right half for laser (aims at the nearest bug ahead; 2 s medium; hold past 3 s and release for strong)',
-      result: (w, k) => `Reached WAVE ${w} · ${k} kills`, clear: 'Wave cleared · one battery cell recharged', loading: 'Loading the model…' },
+    game: { wave: n => String(n).padStart(2, '0'), score: n => String(n).padStart(6, '0'), banner: n => `WAVE ${String(n).padStart(2, '0')}`, title: 'Single', start: 'Start', again: 'Play again', resume: 'Resume', over: 'Game over', paused: 'Paused',
+      intro: 'Bitrun has entered the bit world. Only 0 and 1 belong here, and other numbers and symbols are breaking in. Hit them with the LED laser to turn them back into 0 and 1.',
+      hint: 'W S forward and back · A D turn · aim with the mouse · click or Space for laser (charge 2 s for power 4; hold past 3 s and release for power 12) · Esc to pause',
+      hintTouch: 'Drag on the left half to move and turn · press the right half for laser (aims at the nearest enemy ahead; charge 2 s for power 4; hold past 3 s and release for power 12)',
+      result: (w, sc, best) => `WAVE ${w} · score ${sc} · best ${best}`, clear: 'Wave cleared · one battery cell recharged', loading: 'Loading the model…' },
     parts: { all: 'All', body: 'Body', leg_L_0: 'Left inner', leg_L_1: 'Left outer', leg_R_0: 'Right inner', leg_R_1: 'Right outer' },
     presets: { '원본 청록': 'Original teal', '주황 경고': 'Orange alert', '빨강 돌격': 'Red assault', '보라 야간': 'Violet night', '라임 정찰': 'Lime scout', '짝짝이': 'Mismatched' }, titles: { single: 'Single', simulation: 'Simulation', options: 'Setting' } }
 };
