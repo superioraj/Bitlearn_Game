@@ -130,9 +130,9 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     const points = new THREE.Points(g, skyMat); points.frustumCulled = false; return points;
   }
   const starList = [], shade = bright => bright > 0.62 ? (rand() < 0.35 ? 3 : 2) : bright > 0.34 ? (rand() < 0.3 ? 2 : 1) : rand() < 0.55 ? 1 : 0; // the brighter, the paler; faint ones stay deep green
-  for (let i = 0; i < 320; i++) { const bright = 0.14 + 0.7 * rand() * rand(); starList.push([rand() * 6.2832, (0.8 + 40 * Math.pow(rand(), 1.5)) * DEG, 8, rand() < 0.5 ? 0 : 1, bright, shade(bright), 0.5 + rand() * 1.9]); } // the digits, 5 x 7 pixels each
-  for (let i = 0; i < 620; i++) { const bright = 0.1 + 0.8 * Math.pow(rand(), 2.2); starList.push([rand() * 6.2832, (0.5 + 44 * Math.pow(rand(), 1.3)) * DEG, 3, 2, bright, shade(bright), 0.6 + rand() * 2.4]); }                                                            // single points
-  for (let i = 0; i < 420; i++) { // the band: points gathered along a tilted circle round the sky
+  for (let i = 0; i < 192; i++) { const bright = 0.14 + 0.7 * rand() * rand(); starList.push([rand() * 6.2832, (0.8 + 40 * Math.pow(rand(), 1.5)) * DEG, 8, rand() < 0.5 ? 0 : 1, bright, shade(bright), 0.5 + rand() * 1.9]); } // the digits, 5 x 7 pixels each
+  for (let i = 0; i < 372; i++) { const bright = 0.1 + 0.8 * Math.pow(rand(), 2.2); starList.push([rand() * 6.2832, (0.5 + 44 * Math.pow(rand(), 1.3)) * DEG, 3, 2, bright, shade(bright), 0.6 + rand() * 2.4]); }                                                            // single points
+  for (let i = 0; i < 300; i++) { // the band: points gathered along a tilted circle round the sky
     const u = rand() * 6.2832, off = (rand() + rand() + rand() - 1.5) * 9 * DEG, tilt = 27 * DEG, x = Math.cos(off) * Math.cos(u), y0 = Math.sin(off), z0 = Math.cos(off) * Math.sin(u), y = y0 * Math.cos(tilt) + z0 * Math.sin(tilt), z = z0 * Math.cos(tilt) - y0 * Math.sin(tilt);
     if (y > 0.01) starList.push([Math.atan2(x, z), Math.asin(y), 3, 2, 0.08 + 0.3 * rand() * rand(), rand() < 0.5 ? 1 : 0, 0.4 + rand() * 1.6]);
   }
