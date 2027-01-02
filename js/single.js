@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createBitrunCharacter } from './bitrun-character.js';
 import { sound } from './sound.js';
+import { fx } from './fx.js';
 
 const MOVE = { forward: 4.6, back: 3.2, turn: 2.6 }; // m/s, m/s, rad/s
 const DAMAGE = [1, 4, 12];                           // what a bolt takes off: tap, charged 2 s, charged 3 s. It passes through enemies until it is spent
 const BOLT_RADIUS = [0.16, 0.26, 0.42];              // how fat each bolt is for hit tests
 const BOLT_HEIGHT = 0.7;                             // bolts level out at this height; hits are tested on the ground plane only
 const SPAWN = [26, 34], FOG = [18, 46];              // enemies appear out of the dark between these distances (m)
+const RADAR_RANGE = 38;                               // metres from the robot to the rim of the radar; invaders appear at 26 to 34 m
 const BOOST = { seconds: 0.9, cooldown: 3.2, speed: 2.1 }; // booster: a burst straight ahead at this multiple of walking speed, then a wait
 const BEST_KEY = 'bitrun-best';
 const GREEN = 0x7dff54, AMBER = 0xffb000, AMBER_BRIGHT = 0xffd27f;
@@ -37,7 +39,7 @@ const digitSpeed = v => 3.3 - v * 0.17;
 
 export function createSingleGame({ stage, loadModel, settings, strings, environment }) {
   const $ = s => stage.querySelector(s);
-  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), hint: $('#gHint'), banner: $('#gBanner'), pad: $('#gPad'), buttons: $('#gBtns'), a: $('#gA'), b: $('#gB'), boost: $('#gBoost'), boostBar: $('#gBoostBar') };
+  const el = { wave: $('#gWave'), score: $('#gScore'), cells: [...stage.querySelectorAll('#gCells i')], charge: $('#gCharge'), panel: $('#gPanel'), title: $('#gTitle'), text: $('#gText'), legend: $('#gLegend'), button: $('#gBtn'), keys: $('#gKeys'), hint: $('#gHint'), banner: $('#gBanner'), pad: $('#gPad'), buttons: $('#gBtns'), a: $('#gA'), b: $('#gB'), boost: $('#gBoost'), boostBar: $('#gBoostBar'), radar: $('#gRadar') };
 
   // ---- scene: darkness, the ground of bits, and big bits adrift in the sky ----
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020703); scene.fog = new THREE.Fog(0x020703, FOG[0], FOG[1]);
@@ -115,7 +117,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     el.text.textContent = st === 'over' ? s.result(game.wave, game.score, game.best) : st === 'loading' ? s.loading : s.intro;
     el.legend.hidden = st === 'over' || st === 'loading';
     el.button.textContent = st === 'over' ? s.again : st === 'paused' ? s.resume : s.start; el.button.hidden = st === 'loading';
-    el.hint.textContent = touchMode ? s.hintTouch : s.hint; shownScore = -1; hud();
+    el.keys.replaceChildren(...(touchMode ? s.keysTouch : s.keys).map(([key, does]) => { const cell = document.createElement('span'), k = document.createElement('b'); k.textContent = key; cell.append(k, does); return cell; })); // the controls as a small table: key, what it does
+    el.keys.hidden = el.hint.hidden = st === 'loading'; el.hint.textContent = touchMode ? s.noteTouch : s.note; shownScore = -1; hud();
     el.pad.hidden = el.buttons.hidden = !(touchMode && st === 'playing'); stage.classList.toggle('touch', touchMode);
   }
   function banner(text, seconds = 2) { el.banner.textContent = text; el.banner.hidden = false; game.bannerTimer = seconds; }
@@ -272,6 +275,26 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     bitMesh.count = n; bitMesh.instanceMatrix.needsUpdate = true;
   }
 
+  // ---- radar: a small round screen at the top right. Up is the way the camera looks; one dot is one invader ----
+  const radar = el.radar.getContext('2d'); let radarTick = 0;
+  function drawRadar() {
+    const c = radar, S = el.radar.width, h = S / 2, rim = h - 2, k = rim / RADAR_RANGE, sin = Math.sin(game.camHeading), cos = Math.cos(game.camHeading);
+    c.clearRect(0, 0, S, S); c.lineWidth = 1;
+    const arc = -Math.PI / 2 - (game.heading - game.camHeading); // the robot's nose on the radar, and the 40 degrees either side that the laser can reach
+    c.fillStyle = 'rgba(255,48,56,.2)'; c.beginPath(); c.moveTo(h, h); c.arc(h, h, rim, arc - 0.698, arc + 0.698); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(125,255,84,.3)'; for (const r of [1 / 3, 2 / 3, 1]) { c.beginPath(); c.arc(h, h, rim * r, 0, 6.2832); c.stroke(); }
+    c.beginPath(); c.moveTo(h, 2); c.lineTo(h, S - 2); c.moveTo(2, h); c.lineTo(S - 2, h); c.stroke();
+    const sweep = game.time * 2.4; for (let i = 0; i < 6; i++) { c.fillStyle = `rgba(125,255,84,${0.13 - i * 0.02})`; c.beginPath(); c.moveTo(h, h); c.arc(h, h, rim, sweep - (i + 1) * 0.13, sweep - i * 0.13); c.closePath(); c.fill(); } // the turning beam
+    for (const en of enemies) {
+      if (en.dying > 0) continue;
+      const dx = en.x - game.x, dz = en.z - game.z; let f = dx * sin + dz * cos, l = dx * cos - dz * sin; const d = Math.hypot(f, l); if (d > RADAR_RANGE) { f *= RADAR_RANGE / d; l *= RADAR_RANGE / d; }
+      const size = en.ch === '#' ? 3 : 2, x = Math.round(h - l * k - size / 2), y = Math.round(h - f * k - size / 2);
+      c.fillStyle = en.mode === 'aim' || en.mode === 'dash' ? '#ff3038' : en.blink > 0 ? 'rgba(255,210,127,.35)' : en.kind === 'digit' ? '#ffb000' : '#ffe2a8'; // red: a '!' about to charge
+      c.fillRect(x, y, size, size);
+    }
+    c.fillStyle = '#c6ffa0'; c.fillRect(Math.round(h) - 1, Math.round(h) - 1, 2, 2); // the robot
+  }
+
   // ---- input ----
   const KEYMAP = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
   const release = () => { if (game.state !== 'playing' || !bot) return; const bolt = bot.setTrigger(false); if (bolt) sound.shot(bolt.level); };
@@ -317,7 +340,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
   el.b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.b.classList.add('on'); boost(); });                                                                          // B: booster
   for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.b.addEventListener(type, () => el.b.classList.remove('on'));
   for (const b of [el.a, el.b]) b.addEventListener('contextmenu', e => e.preventDefault());
-  el.button.addEventListener('click', start);
+  el.button.addEventListener('click', () => fx.pick(el.button, start, { area: stage })); // two blinks, then the panel dissolves into the bit world
 
   // ---- frame ----
   function update(dt) {
@@ -371,6 +394,7 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     }
     if (game.state !== 'paused') updateBits(dt);
     el.charge.style.width = (bot.state.trigger ? Math.min(100, bot.state.hold / 3 * 100) : 0) + '%';
+    if (radarTick++ % 2 === 0) drawRadar();
     el.boost.style.width = (1 - game.boostWait / BOOST.cooldown) * 100 + '%'; el.boostBar.classList.toggle('busy', game.boostWait > 0);
     // the world follows the robot: the ground plane, its shadow and the repeating sky
     groundMat.uniforms.time.value = game.time; groundMat.uniforms.player.value.set(game.x, game.z); ground.position.set(Math.round(game.x), 0, Math.round(game.z));
@@ -388,7 +412,8 @@ export function createSingleGame({ stage, loadModel, settings, strings, environm
     const fov = baseFov + (game.boost > 0 ? 7 : 0); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 8 || 1); camera.updateProjectionMatrix(); } // the view widens while the booster burns
   }
   let baseFov = 50;
-  function resize(w, h) { camera.aspect = w / h; baseFov = camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
+  function resize(w, h) { const side = Math.max(30, Math.round((el.radar.clientWidth || 120) / 2)); if (el.radar.width !== side) el.radar.width = el.radar.height = side; // two screen pixels to one radar pixel
+    camera.aspect = w / h; baseFov = camera.fov = Math.min(76, Math.max(50, 2 * Math.atan(0.4663 * 1.25 / camera.aspect) * 180 / Math.PI)); camera.updateProjectionMatrix(); } // a tall phone screen gets a wider lens
 
   panel();
   return { scene, camera, update, resize, enter, pause, relabel: panel, get state() { return game.state; }, get bot() { return bot; }, game, enemies };

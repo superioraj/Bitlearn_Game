@@ -2,6 +2,8 @@
 // Drag to look around it; rest the pointer on a part (or pick it from the list) and the camera closes in,
 // brackets lock onto the part, a leader line runs to a read-out that types itself, and the robot answers with a beep and a twitch.
 // Positions are in millimetres in the chassis frame of the asset (origin on the servo shaft axis, +X robot-left, +Y up, +Z forward).
+import { fx } from './fx.js';
+
 const RIVETS = [ // heads of the ten 17 mm rivets: [frame node, x, y, z]
   ['chassis', 36, -0.9, 21.8], ['chassis', -36, -0.9, 21.8],                                                       // front frame
   ['chassis', 68.2, 23.6, 0], ['chassis', 68.2, -13.2, 0], ['chassis', -68.2, 23.6, 0], ['chassis', -68.2, -13.2, 0], // servo mounts
@@ -33,7 +35,7 @@ export function createArchitecture({ THREE, stage, camera, controls, getBot, str
   FEATURES.forEach((f, i) => {
     const mark = document.createElement('button'); mark.className = 'a-mark'; mark.textContent = String(i + 1).padStart(2, '0'); mark.hidden = true; el.marks.append(mark); marks.set(f.id, mark);
     const item = document.createElement('button'); item.className = 'a-item'; item.innerHTML = `<i>${String(i + 1).padStart(2, '0')}</i><span></span>`; el.list.append(item); items.set(f.id, item);
-    for (const b of [mark, item]) { b.addEventListener('click', () => focus(f)); b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !state.dragging) { state.hover = f; state.hoverFrom = 'button'; state.hoverTime = 0.12; } }); b.addEventListener('pointerleave', () => { if (state.hoverFrom === 'button') { state.hover = null; state.hoverFrom = ''; } }); }
+    for (const b of [mark, item]) { b.addEventListener('click', () => { fx.flash(item); focus(f); }); b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !state.dragging) { state.hover = f; state.hoverFrom = 'button'; state.hoverTime = 0.12; } }); b.addEventListener('pointerleave', () => { if (state.hoverFrom === 'button') { state.hover = null; state.hoverFrom = ''; } }); }
   });
   function relabel() {
     const s = T(); el.hint.textContent = matchMedia('(pointer: coarse)').matches ? s.hintTouch : s.hint;
@@ -104,7 +106,7 @@ export function createArchitecture({ THREE, stage, camera, controls, getBot, str
   stage.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; state.dragging = true; state.moved = 0; state.hover = null; state.idle = 0; const r = stage.getBoundingClientRect(); pointer.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); });
   addEventListener('pointerup', () => { if (!state.dragging) return; state.dragging = false; if (state.active && state.moved < 6 && !state.tween) { const f = pick(); if (f) focus(f); } }); // a tap or click on a part picks it at once
   stage.addEventListener('pointerleave', () => { state.pointerIn = false; if (state.hoverFrom !== 'button') state.hover = null; });
-  el.reset.addEventListener('click', () => overview());
+  el.reset.addEventListener('click', () => { fx.flash(el.reset); overview(); });
   addEventListener('keydown', e => { if (state.active && e.key === 'Escape' && state.focus) { e.stopImmediatePropagation(); overview(); } }, true);
 
   function enter() {

@@ -8,6 +8,7 @@ import { EN, STR } from './i18n.js';
 import { createSingleGame } from './single.js';
 import { createArchitecture } from './arch.js';
 import { sound } from './sound.js';
+import { fx } from './fx.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const SCALE = 10, STORE = 'bitrun-settings';
@@ -74,18 +75,20 @@ function start(saved) {
     window.scrollTo(0, 0);
     if (name === 'menu' && finePointer) focusMenu(Math.max(0, ['single', 'simulation', 'architecture', 'options'].indexOf(from))); // the cursor returns to the entry you came back from
   }
-  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; if (b.dataset.go === 'menu') sound.back(); else sound.select(); show(b.dataset.go); });
+  // a chosen entry blinks twice, then the screen changes behind a dissolve of bits (js/fx.js)
+  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; const to = b.dataset.go; if (to !== view) fx.pick(b, () => show(to), { back: to === 'menu' }); });
   // the menu works like a terminal list: up and down move the cursor, Enter runs the entry
   const menuItems = $$('#menuList .menu-item'), finePointer = matchMedia('(pointer: fine)').matches;
   const focusMenu = i => menuItems[(i + menuItems.length) % menuItems.length].focus({ preventScroll: true });
   menuItems.forEach(b => {
     b.addEventListener('focus', () => { if (!b.classList.contains('on')) sound.move(); menuItems.forEach(o => o.classList.toggle('on', o === b)); }); // exactly one entry is lit
-    b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') b.focus({ preventScroll: true }); });
+    b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !fx.busy) b.focus({ preventScroll: true }); });
   });
   addEventListener('keydown', e => {
-    if (e.key === 'Escape' && view === 'options') { show('menu'); return; }
+    if (e.key === 'Escape' && view === 'options') { fx.pick($('#bar [data-go=menu]'), () => show('menu'), { back: true }); return; }
     if (view !== 'menu' || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-    e.preventDefault(); const i = menuItems.indexOf(document.activeElement); focusMenu(i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1));
+    e.preventDefault(); if (fx.busy) return; // the cursor stays on the chosen entry while it blinks
+    const i = menuItems.indexOf(document.activeElement); focusMenu(i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1));
   });
   addEventListener('hashchange', () => { const name = location.hash.slice(1) || 'menu'; if (name !== view) show(name); });
 
@@ -219,7 +222,7 @@ function start(saved) {
     setLoadMsg(''); applyLang(); applyUI();
   }
   function addLabel(kind, node, text, crit, lift = 0) { const el = document.createElement('span'); el.textContent = text; if (crit) el.className = 'crit'; el.hidden = true; $('#labels').append(el); labelItems.push({ kind, node, el, lift }); }
-  function hud() { $('#hud').innerHTML = loadingLod >= 0 && bot ? t().loadingLod(loadingLod) : `<b>LOD${ui.lod}</b> · ${LOD_INFO[ui.lod].tris.toLocaleString(ui.lang === 'en' ? 'en-US' : 'ko-KR')} ${t().tris} · ${t().calls} ${LOD_INFO[ui.lod].calls}`; }
+  function hud() { $('#hud').innerHTML = loadingLod >= 0 && bot ? t().loadingLod(loadingLod) : `<b>LOD${ui.lod}</b>\u2003${LOD_INFO[ui.lod].tris.toLocaleString(ui.lang === 'en' ? 'en-US' : 'ko-KR')} ${t().tris}\u2003${t().calls} ${LOD_INFO[ui.lod].calls}`; }
   const clipState = { name: '', loop: false };
   function clipRead() { $('#clipRead').textContent = clipState.name ? (clipState.loop ? t().looping : t().playing)(clipState.name) : t().runtime; $('#dieBtn').textContent = bot && bot.state.dead ? t().up : t().down; }
 
@@ -248,7 +251,7 @@ function start(saved) {
   function readouts() {
     const s = t(), side = ui.yaw ? (ui.yaw > 0 ? s.R : s.L) + ' ' + Math.abs(ui.yaw) + '°' : '0°', lift = ui.pitch ? (ui.pitch > 0 ? s.U : s.D) + ' ' + Math.abs(ui.pitch) + '°' : '0°';
     $('#revOut').textContent = Math.round(ui.rev * 60) + ' rpm'; $('#yawOut').textContent = side; $('#pitchOut').textContent = lift;
-    $('#aimRead').textContent = !ui.yaw && !ui.pitch ? s.straight : `${side} · ${lift}`;
+    $('#aimRead').textContent = !ui.yaw && !ui.pitch ? s.straight : `${side}, ${lift}`;
     const real = (bot ? bot.meta.gait.strideMmPerRev : 24.6) * ui.rev, moving = ui.drive === 'fwd' || ui.drive === 'back';
     $('#speedRead').textContent = moving ? s.speed(real.toFixed(0), (real * SCALE / 1000).toFixed(2)) : ui.drive === 'stop' ? s.stop : s.turn;
     if (bot) bot.aim(-ui.yaw * Math.PI / 180, ui.pitch * Math.PI / 180); // the runtime counts yaw to the left as positive
@@ -310,6 +313,7 @@ function start(saved) {
 
   // ---- settings ----
   function wireSettings() {
+    $('#view-options').addEventListener('click', e => { const b = e.target.closest('.btn'); if (b) { fx.flash(b); sound.toggle(); } }); // every choice answers with the same two blinks
     $('#langs').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui.lang = b.dataset.lang; persist(); applyLang(); $('#barTitle').textContent = t().titles[view] || ''; if (renderer) applyUI(); });
     $('#quality').addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; if (renderer) setLOD(+b.dataset.lod); });
     $$('[data-setting]').forEach(row => row.addEventListener('click', e => { const b = e.target.closest('.btn'); if (!b) return; ui[row.dataset.setting] = b.dataset.value === '1'; persist(); applyChrome(); if (renderer) applyUI(); }));
@@ -370,7 +374,7 @@ function start(saved) {
     draw(scene, camera);
     if (view === 'simulation' && (ui.hit || ui.sock)) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(overlay, camera); renderer.autoClear = true; }
   }
-  if (new URLSearchParams(location.search).has('debug')) window.__bitrun = { ui, get game() { return game; }, get bot() { return bot; }, get arch() { return arch; }, camera }; // open the page with ?debug to inspect state from the console
+  if (new URLSearchParams(location.search).has('debug')) window.__bitrun = { ui, get game() { return game; }, get bot() { return bot; }, get arch() { return arch; }, camera, fx }; // open the page with ?debug to inspect state from the console
   show(location.hash.slice(1) || 'menu');
   applyUI();
   setLOD(ui.lod);
